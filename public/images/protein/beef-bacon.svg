@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Beef bacon">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <path d="M16 44C36 34 48 54 64 44S92 34 104 44V60C92 50 80 70 64 60S36 50 16 60Z" fill="#B91C1C"/>
+  <path d="M16 52C36 42 48 62 64 52S92 42 104 52" stroke="#FECACA" stroke-width="4" fill="none"/>
+  <path d="M16 66C36 56 48 76 64 66S92 56 104 66V82C92 72 80 92 64 82S36 72 16 82Z" fill="#B91C1C"/>
+  <path d="M16 74C36 64 48 84 64 74S92 64 104 74" stroke="#FECACA" stroke-width="4" fill="none"/>
+</svg>

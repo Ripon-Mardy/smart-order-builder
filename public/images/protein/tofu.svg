@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Tofu">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <path d="M24 56L50 44L96 54L70 68Z" fill="#FEF9C3"/>
+  <path d="M24 56L70 68V92L24 80Z" fill="#FDE68A"/>
+  <path d="M70 68L96 54V78L70 92Z" fill="#FCD34D"/>
+  <path d="M34 70l28 7M76 72l14-8" stroke="#D97706" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>
+</svg>

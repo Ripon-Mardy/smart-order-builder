@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Toast">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <path d="M28 100V52C14 49 12 22 38 19C48 9 72 9 82 19C108 22 106 49 92 52V100Z" fill="#B45309"/>
+  <path d="M34 95V49C23 46 22 27 41 25C50 16 70 16 79 25C98 27 97 46 86 49V95Z" fill="#F4C27A"/>
+  <path d="M40 90V48C33 45 33 32 45 30C53 23 67 23 75 30C87 32 87 45 80 48V90Z" fill="#F9D79C"/>
+  <rect x="48" y="44" width="24" height="16" rx="5" fill="#FFF3C4"/>
+  <rect x="50" y="46" width="20" height="5" rx="2.5" fill="#FFFBEB" opacity="0.9"/>
+  <circle cx="46" cy="72" r="1.6" fill="#D9A15A"/>
+  <circle cx="70" cy="80" r="1.6" fill="#D9A15A"/>
+  <circle cx="60" cy="68" r="1.4" fill="#D9A15A"/>
+  <circle cx="54" cy="84" r="1.4" fill="#D9A15A"/>
+</svg>

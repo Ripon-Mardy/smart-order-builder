@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Croissant">
+  <ellipse cx="60" cy="98" rx="46" ry="6" fill="#1C1917" opacity="0.08"/>
+  <g stroke="#9A3412" stroke-width="2" stroke-linejoin="round">
+    <ellipse cx="17" cy="78" rx="10" ry="7" transform="rotate(-35 17 78)" fill="#D97706"/>
+    <ellipse cx="103" cy="78" rx="10" ry="7" transform="rotate(35 103 78)" fill="#D97706"/>
+    <ellipse cx="31" cy="64" rx="15" ry="11" transform="rotate(-40 31 64)" fill="#E8902A"/>
+    <ellipse cx="89" cy="64" rx="15" ry="11" transform="rotate(40 89 64)" fill="#E8902A"/>
+    <ellipse cx="46" cy="56" rx="17" ry="15" transform="rotate(-20 46 56)" fill="#F0A33E"/>
+    <ellipse cx="74" cy="56" rx="17" ry="15" transform="rotate(20 74 56)" fill="#F0A33E"/>
+    <ellipse cx="60" cy="54" rx="17" ry="19" fill="#F5B455"/>
+  </g>
+  <path d="M52 42q8-6 16 0" fill="none" stroke="#FFE0A3" stroke-width="3" stroke-linecap="round"/>
+  <path d="M38 50q5-5 11-3" fill="none" stroke="#FFD58A" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M71 47q6-2 11 3" fill="none" stroke="#FFD58A" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

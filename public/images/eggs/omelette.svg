@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Omelette">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <ellipse cx="60" cy="76" rx="44" ry="16" fill="#E7E5E4"/>
+  <path d="M20 72C20 46 100 46 100 72Z" fill="#FBBF24"/>
+  <path d="M26 70C28 54 92 54 94 70Z" fill="#FCD34D"/>
+  <circle cx="44" cy="62" r="3" fill="#16A34A"/><circle cx="66" cy="60" r="3" fill="#DC2626"/><circle cx="78" cy="65" r="2.5" fill="#16A34A"/>
+</svg>

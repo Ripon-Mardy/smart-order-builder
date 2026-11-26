@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Hollandaise">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <path d="M24 60H96C96 84 80 96 60 96S24 84 24 60Z" fill="#F5F5F4" stroke="#D6D3D1" stroke-width="2"/>
+  <ellipse cx="60" cy="60" rx="36" ry="10" fill="#FDE047"/>
+  <ellipse cx="54" cy="58" rx="12" ry="3" fill="#FEF9C3"/>
+  <circle cx="72" cy="61" r="1.5" fill="#CA8A04"/><circle cx="46" cy="62" r="1.5" fill="#CA8A04"/>
+</svg>

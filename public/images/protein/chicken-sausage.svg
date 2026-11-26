@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Chicken sausage">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <rect x="18" y="48" width="84" height="24" rx="12" fill="#C2410C" transform="rotate(-12 60 60)"/>
+  <rect x="22" y="52" width="76" height="16" rx="8" fill="#EA580C" transform="rotate(-12 60 60)"/>
+  <path d="M38 54l4 10M56 50l4 10M74 46l4 10" stroke="#9A3412" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="30" y="54" width="40" height="4" rx="2" fill="#FDBA74" opacity="0.7" transform="rotate(-12 60 60)"/>
+</svg>

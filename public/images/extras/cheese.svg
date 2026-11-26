@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Cheese">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <path d="M18 70L92 40L102 64V90H18Z" fill="#FBBF24"/>
+  <path d="M18 70H102V90H18Z" fill="#F59E0B"/>
+  <circle cx="40" cy="80" r="5" fill="#D97706"/><circle cx="72" cy="78" r="4" fill="#D97706"/><circle cx="88" cy="84" r="3" fill="#D97706"/>
+  <circle cx="70" cy="58" r="4" fill="#D97706"/><circle cx="86" cy="54" r="3" fill="#D97706"/>
+</svg>

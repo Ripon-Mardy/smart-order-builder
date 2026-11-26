@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Scrambled eggs">
+  <ellipse cx="60" cy="104" rx="40" ry="6" fill="#1C1917" opacity="0.08"/>
+  <ellipse cx="60" cy="74" rx="44" ry="18" fill="#E7E5E4"/>
+  <ellipse cx="60" cy="70" rx="40" ry="15" fill="#FFFFFF"/>
+  <circle cx="44" cy="64" r="11" fill="#FCD34D"/><circle cx="62" cy="58" r="13" fill="#FBBF24"/>
+  <circle cx="78" cy="66" r="10" fill="#FCD34D"/><circle cx="56" cy="72" r="9" fill="#FDE68A"/>
+  <circle cx="70" cy="74" r="7" fill="#FBBF24"/><circle cx="48" cy="56" r="2" fill="#65A30D"/><circle cx="74" cy="56" r="2" fill="#65A30D"/>
+</svg>

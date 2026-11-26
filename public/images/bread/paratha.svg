@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Paratha">
+  <ellipse cx="60" cy="66" rx="52" ry="40" fill="#E7E5E4"/>
+  <ellipse cx="60" cy="62" rx="52" ry="40" fill="#FFFFFF" stroke="#D6D3D1" stroke-width="1.5"/>
+  <ellipse cx="60" cy="60" rx="42" ry="31" fill="#C9822E"/>
+  <ellipse cx="60" cy="58" rx="40" ry="29" fill="#E9AE58"/>
+  <path d="M60 58m-30 0a30 21 0 1 0 60 0a26 18 0 1 0 -52 0a21 14 0 1 0 42 0a16 11 0 1 0 -32 0a11 7 0 1 0 22 0" fill="none" stroke="#C9822E" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+  <ellipse cx="38" cy="50" rx="4" ry="2.5" fill="#A8641E" opacity="0.7"/>
+  <ellipse cx="78" cy="46" rx="3.5" ry="2" fill="#A8641E" opacity="0.6"/>
+  <ellipse cx="82" cy="68" rx="4.5" ry="2.5" fill="#A8641E" opacity="0.65"/>
+  <ellipse cx="44" cy="72" rx="3" ry="2" fill="#A8641E" opacity="0.6"/>
+  <ellipse cx="62" cy="40" rx="3" ry="1.6" fill="#A8641E" opacity="0.5"/>
+  <ellipse cx="50" cy="46" rx="10" ry="4" fill="#FFE2A8" opacity="0.55"/>
+</svg>
