@@ -1,8 +1,12 @@
 export interface MenuOption {
   id: string;
   name: string;
+  /** Price in poisha (1 BDT = 100 poisha). */
   price: number;
   image: string;
+  /** Ingredient id → units used per option unit. Omitted = unlimited. */
+  ingredients?: Record<string, number>;
+  /** @deprecated legacy per-option stock; removed once the builder reads ingredient stock. */
   stock?: number;
 }
 
@@ -45,10 +49,24 @@ export interface Menu {
   name: string;
   eyebrow?: string;
   tagline?: string;
+  /** Base price of one item in poisha. */
   basePrice: number;
   currency: string;
+  /** IANA zone used for coupon windows and order dates, e.g. "Asia/Dhaka". */
+  timeZone: string;
+  /** Largest quantity of one cart line. */
+  maxItemQuantity: number;
+  /** How long a cart line holds its ingredients. */
+  reservationMinutes: number;
   groups: MenuGroup[];
   rules: MenuRule[];
+}
+
+export interface Ingredient {
+  id: string;
+  /** Singular name used in messages: "Short: 2 egg". */
+  name: string;
+  stock: number;
 }
 
 export type Selection = Record<string, number>;

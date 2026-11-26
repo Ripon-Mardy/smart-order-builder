@@ -46,7 +46,7 @@ const FALLBACK_IMAGE = "/images/bread/toast.svg";
 const REMOVE_MS = 220;
 const LAST_MINUTE_MS = 60_000;
 // Until the menu loads, items are priced at their stored unit price.
-const NO_MENU: Menu = { id: "", name: "", basePrice: 0, currency: "BDT", groups: [], rules: [] };
+const NO_MENU: Menu = { id: "", name: "", basePrice: 0, currency: "BDT", timeZone: "UTC", maxItemQuantity: 1, reservationMinutes: 0, groups: [], rules: [] };
 
 /** Unit price before cart-level discounts, from the same engine the server uses. */
 const unitPriceOf = (menu: Menu | null, item: CartItem) =>

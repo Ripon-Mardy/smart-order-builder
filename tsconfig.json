@@ -1,7 +1,10 @@
 {
-  "files": [],
-  "references": [
-    { "path": "./tsconfig.app.json" },
-    { "path": "./tsconfig.node.json" }
-  ]
+  // `npx tsc --noEmit` type-checks src with the app settings.
+  // (The old root had only "files": [] plus references, so it checked nothing.)
+  // `npm run build` checks both sub-projects with `tsc -b`.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.root.tsbuildinfo"
+  },
+  "include": ["src"]
 }
