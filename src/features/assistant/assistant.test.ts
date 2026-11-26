@@ -1,76 +1,133 @@
-import { describe, expect, it } from "vitest";
-import { findDate, localRoute, sanitizeCall } from "./tools";
-import { phraseLocally, usesOnlyKnownNumbers } from "./phrase";
-import { runTool } from "./runTool";
-import { toStoredOrder, type OrderInput } from "../orders/engine";
+import { describe, expect, it, vi } from "vitest";
+import { askAssistant, type AskDeps } from "./ask";
+import { createGemini, GeminiError, type GeminiContent, type GeminiRequest } from "./gemini";
+import { usesOnlyKnownNumbers } from "./phrase";
+import { bestSellingOption } from "../orders/stats";
+import { makeTestDb } from "../../mocks/testing/testDb";
 import { menu } from "../../mocks/data/menu";
-import seed from "../../mocks/data/orders.seed.json";
+import { itemA } from "../../mocks/data/acceptanceItems";
+import type { StoredOrder } from "../../types/orders";
 
-const TODAY = "2026-11-26";
-const orders = (seed.orders as unknown as Omit<OrderInput, "source">[]).map((o) =>
-  toStoredOrder(menu, { ...o, source: "seed" }),
-);
-const name = (id: string) => menu.groups.flatMap((g) => g.options).find((o) => o.id === id)?.name ?? id;
+/**
+ * A fake Gemini: on the first request it calls `tool` (or nothing); on the
+ * second it reads the functionResponse and writes a sentence from it, like
+ * the real model is told to.
+ */
+const fakeGemini = (tool: string | null, phrase: (result: Record<string, unknown>) => string) => {
+  const requests: GeminiRequest[] = [];
+  const generate = vi.fn(async (request: GeminiRequest): Promise<GeminiContent> => {
+    requests.push(request);
+    const response = request.contents.at(-1)?.parts[0]?.functionResponse;
+    if (response) return { role: "model", parts: [{ text: phrase(response.response.result as Record<string, unknown>) }] };
+    if (tool === null) return { role: "model", parts: [{ text: "Your best customer is Rahim Uddin, with 12 orders." }] };
+    return { role: "model", parts: [{ functionCall: { name: tool, args: {} } }] };
+  });
+  return { generate, requests };
+};
 
-describe("localRoute", () => {
-  it.each([
-    ["How many orders are there?", "countOrders"],
-    ["What is the total revenue?", "totalRevenue"],
-    ["What is the best-selling option?", "bestSellingOption"],
-    ["Revenue by payment method", "revenueByPaymentMethod"],
-    ["Average order value", "averageOrderValue"],
-    ["How many orders got the MORNING15 coupon applied?", "couponUsage"],
-    ["মোট আয় কত?", "totalRevenue"],
-    ["কতগুলো অর্ডার?", "countOrders"],
-  ])("%s → %s", (q, tool) => {
-    expect(localRoute(q, TODAY).name).toBe(tool);
+const depsFor = (db: ReturnType<typeof makeTestDb>["db"], generate: AskDeps["generate"]): AskDeps => ({
+  generate,
+  loadOrders: async () => db.listOrders().body.orders as StoredOrder[],
+  menu,
+  now: Date.parse("2026-11-26T09:00:00+06:00"),
+});
+
+describe("Sales assistant (Gemini mocked)", () => {
+  it("TC-18 the bot's order count before and after one checkout differs by exactly 1", async () => {
+    const { db } = makeTestDb();
+    const gemini = fakeGemini("countOrders", (r) => `There are **${r.count} orders**.`);
+    const deps = depsFor(db, gemini.generate);
+
+    const before = await askAssistant("How many orders are there?", deps);
+    db.addLine("k", itemA, 1);
+    db.checkout("pay", "cash", null, null);
+    const after = await askAssistant("How many orders are there?", deps);
+
+    expect(before.kind === "answer" && before.result.count).toBe(6);
+    expect(after.kind === "answer" && after.result.count).toBe(7);
+    expect(after.text).toBe("There are **7 orders**.");
   });
 
-  it("routes dates to ordersOnDate in Dhaka's year", () => {
-    expect(localRoute("revenue on 21 Nov", TODAY)).toEqual({ name: "ordersOnDate", args: { date: "2026-11-21" } });
-    expect(localRoute("২১ নভেম্বর কত অর্ডার?", TODAY).args.date).toBe("2026-11-21");
-    expect(findDate("orders yesterday", TODAY)).toBe("2026-11-25");
+  it("TC-19 the bot's best seller is exactly bestSellingOption()", async () => {
+    const { db } = makeTestDb();
+    const gemini = fakeGemini("bestSellingOption", (r) => `Best seller: **${r.option}**, **${r.units} units**.`);
+    const reply = await askAssistant("What sells best?", depsFor(db, gemini.generate));
+    const expected = bestSellingOption(db.listOrders().body.orders as StoredOrder[]);
+
+    expect(reply.kind).toBe("answer");
+    if (reply.kind !== "answer") return;
+    expect(reply.call.name).toBe("bestSellingOption");
+    expect(reply.result).toMatchObject({ optionId: expected?.optionId, units: expected?.units });
+    expect(reply.text).toBe("Best seller: **Fried**, **10 units**.");
   });
 
-  it("says not-in-data for customers and profit, in the question's language", () => {
-    expect(localRoute("Which customer spent the most?", TODAY)).toEqual({
-      name: "notInData",
-      args: { reason: "customer names aren't stored in orders" },
+  it("TC-20 'best customer' → can't-know answer, no invented name", async () => {
+    const { db } = makeTestDb();
+    const gemini = fakeGemini(null, () => "");
+    const reply = await askAssistant("Who is our best customer?", depsFor(db, gemini.generate));
+
+    expect(reply.kind).toBe("notInData");
+    expect(reply.text).toContain("doesn't contain that");
+    expect(reply.text).toContain("I can answer:");
+    expect(reply.text).not.toContain("Rahim"); // the model's made-up text is never shown
+  });
+
+  it("sends the result back as a functionResponse and never sends raw orders to the model", async () => {
+    const { db } = makeTestDb();
+    const gemini = fakeGemini("totalRevenue", (r) => `Revenue is **${r.revenueBdt} BDT**.`);
+    await askAssistant("Total revenue?", depsFor(db, gemini.generate));
+
+    const second = gemini.requests[1];
+    expect(second.contents.at(-1)?.parts[0].functionResponse?.name).toBe("totalRevenue");
+    const everythingSent = JSON.stringify(gemini.requests);
+    expect(everythingSent).not.toContain("ORD-1001"); // no order data, only the tool result
+    expect(everythingSent).toContain("4,995");
+  });
+
+  it("replaces a sentence with an invented number by a fixed sentence from the result", async () => {
+    const { db } = makeTestDb();
+    const gemini = fakeGemini("totalRevenue", () => "Revenue is about **5,000 BDT**.");
+    const reply = await askAssistant("Total revenue?", depsFor(db, gemini.generate));
+    expect(reply.kind === "answer" && reply.checked).toBe(false);
+    expect(reply.text).toBe("Total revenue is **4,995 BDT** across **6 orders**.");
+    expect(usesOnlyKnownNumbers("Revenue is **4,995 BDT**.", { revenueBdt: "4,995" }, "?")).toBe(true);
+  });
+});
+
+describe("Gemini errors (F6)", () => {
+  const request: GeminiRequest = { contents: [{ role: "user", parts: [{ text: "hi" }] }] };
+  const respond = (status: number) => vi.fn(async () => new Response("{}", { status }));
+
+  it("missing key", async () => {
+    await expect(createGemini(undefined, ["m"])(request)).rejects.toMatchObject({ kind: "missing_key" });
+  });
+
+  it.each([400, 403])("invalid key (%i)", async (status) => {
+    await expect(createGemini("k", ["m"], respond(status))(request)).rejects.toMatchObject({ kind: "invalid_key" });
+  });
+
+  it("quota (429) on every model", async () => {
+    await expect(createGemini("k", ["a", "b"], respond(429))(request)).rejects.toMatchObject({ kind: "quota" });
+  });
+
+  it("network error", async () => {
+    const offline = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
     });
-    expect(localRoute("এই সপ্তাহে লাভ কত?", TODAY).args.reason).toMatch(/লাভ/);
-  });
-});
-
-describe("sanitizeCall", () => {
-  it("rejects unknown tools and repairs bad dates", () => {
-    expect(sanitizeCall({ name: "deleteOrders", args: {} }, TODAY)).toBeNull();
-    expect(sanitizeCall({ name: "ordersOnDate", args: { date: "Nov 21" } }, TODAY)?.args.date).toBe(TODAY);
-  });
-});
-
-describe("runTool on seed orders", () => {
-  it("matches the Orders page figures", () => {
-    expect(runTool({ name: "countOrders", args: {} }, orders, name)).toEqual({ count: 6, seed: 6, new: 0 });
-    expect(runTool({ name: "bestSellingOption", args: {} }, orders, name)).toMatchObject({ option: "Fried", units: 10 });
-    const coupon = runTool({ name: "couponUsage", args: { code: "MORNING15" } }, orders, name);
-    expect(coupon).toMatchObject({ entered: 4, applied: 3, notAppliedIds: ["ORD-1006"] });
-    const day = runTool({ name: "ordersOnDate", args: { date: "2026-11-21" } }, orders, name);
-    expect(day).toMatchObject({ orders: 2, ids: ["ORD-1003", "ORD-1004"] });
-  });
-});
-
-describe("phrasing", () => {
-  const result = { revenuePoisha: 482600, revenueBdt: "4,826", orders: 6 };
-
-  it("templates bold the key numbers in English and Bangla", () => {
-    expect(phraseLocally("totalRevenue", result, "en")).toBe("Total revenue is **4,826 BDT** across **6 orders**.");
-    expect(phraseLocally("totalRevenue", result, "bn")).toContain("**4,826 BDT**");
+    const error = await createGemini("k", ["m"], offline)(request).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GeminiError);
+    expect(error).toMatchObject({ kind: "network" });
   });
 
-  it("rejects model sentences with numbers that aren't in the result", () => {
-    expect(usesOnlyKnownNumbers("Revenue is **4,826 BDT** from **6 orders**.", result, "total?")).toBe(true);
-    expect(usesOnlyKnownNumbers("Revenue is about **4,830 BDT**.", result, "total?")).toBe(false);
-    expect(usesOnlyKnownNumbers("That's **804.33 BDT** per order.", result, "total?")).toBe(false);
-    expect(usesOnlyKnownNumbers("মোট আয় **৪,৮২৬ BDT**।", result, "মোট?")).toBe(false);
+  it.each([503, 429])("a model answering %i falls through to the next model", async (status) => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }] })),
+      );
+    const content = await createGemini("k", ["busy", "lite"], fetchImpl)(request);
+    expect(content.parts[0].text).toBe("ok");
+    expect(fetchImpl.mock.calls[1][0]).toContain("/lite:generateContent");
   });
 });

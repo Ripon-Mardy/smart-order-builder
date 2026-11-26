@@ -10,13 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowRight, LoaderCircle, TriangleAlert } from "lucide-react";
-import type { StoredOrder } from "../features/orders/engine";
-import { dhakaDateKey } from "../features/orders/stats";
+import type { StoredOrder } from "../types/orders";
+import type { CouponDiscount } from "../types/promotions";
+import { zonedDate } from "../features/engine/time";
 import { serverNow, useServerNow } from "../features/cart/serverClock";
-import { runTool } from "../features/assistant/runTool";
-import { phraseLocally, type ToolResult } from "../features/assistant/phrase";
-import { callLabel, isBangla, type ToolCall } from "../features/assistant/tools";
-import { phraseAnswer, routeQuestion, type Engine } from "../service/assistant.service";
+import { askAssistant } from "../features/assistant/ask";
+import { appGemini, GeminiError } from "../features/assistant/gemini";
+import { callLabel, type ToolCall, type ToolResult } from "../features/assistant/tools";
 import { getOrders } from "../service/orders.service";
 import { useMenu } from "../hooks/useMenu";
 import { FOCUS, JsonCode } from "../components/orders/OrderDetail";
@@ -28,33 +28,33 @@ type Message =
   | {
       id: number;
       role: "assistant";
-      kind: "answer" | "notInData";
+      kind: "answer";
       text: string;
       call: ToolCall;
       result: ToolResult;
-      engine: Engine;
+      /** False when the model's sentence had an unknown number and a fixed sentence replaced it. */
+      checked: boolean;
     }
-  | { id: number; role: "assistant"; kind: "error"; question: string };
+  | { id: number; role: "assistant"; kind: "notInData"; text: string }
+  | { id: number; role: "assistant"; kind: "error"; question: string; message: string };
 
 /** Omit that keeps the union's variants apart. */
 type NewMessage = Message extends infer M ? (M extends Message ? Omit<M, "id"> : never) : never;
 
-type Pending = { question: string; stage: "routing" } | { question: string; stage: "running"; call: ToolCall };
+type Pending = { question: string; stage: "routing" } | { question: string; stage: "running"; tool: string };
 
 type DataStatus = { state: "loading" } | { state: "live"; count: number } | { state: "offline" };
 
 const POLL_MS = 15_000;
-/** Keeps each typing caption on screen long enough to read. */
-const MIN_STAGE_MS = 350;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const questionsFor = (today: string) => [
+/** The sidebar questions; the coupon and date come from data (promotions, server "today"). */
+const questionsFor = (today: string, couponCode: string) => [
   { title: "How many orders?", tool: "countOrders", question: "How many orders are there?" },
   { title: "Total revenue", tool: "totalRevenue", question: "What is the total revenue?" },
   { title: "Best-selling option", tool: "bestSellingOption", question: "What is the best-selling option?" },
   { title: "Revenue by payment method", tool: "revenueByPaymentMethod", question: "What is the revenue by payment method?" },
   { title: "Average order value", tool: "averageOrderValue", question: "What is the average order value?" },
-  { title: "Orders that got the coupon", tool: "couponUsage", question: "How many orders got the MORNING15 coupon applied?" },
+  { title: "Orders that got the coupon", tool: "couponUsage", question: `How many orders got the ${couponCode} coupon applied?` },
   { title: `Orders on ${today}`, tool: "ordersOnDate(date)", question: `How many orders were there on ${today}?` },
 ];
 
@@ -121,33 +121,30 @@ const AssistantShell = ({ children, accent }: { children: ReactNode; accent?: "a
   </div>
 );
 
-const ToolRow = ({ call, result, engine }: { call: ToolCall; result: ToolResult; engine: Engine }) => {
+const ToolRow = ({ call, result, checked }: { call: ToolCall; result: ToolResult; checked: boolean }) => {
   const [open, setOpen] = useState(false);
-  const hasData = call.name !== "notInData";
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md border border-[#E5E3DE] bg-[#F0EFEC] px-1.5 py-0.5 font-mono text-[10.5px] text-[#6B6B6B]">
           ƒ {callLabel(call)}
         </span>
-        {engine === "local" && (
+        {!checked && (
           <span
             className="text-[10.5px] text-[#8A8A8A]"
-            title="Gemini wasn't used for this reply (no API key or it failed); a keyword router and a fixed sentence answered instead."
+            title="Gemini's sentence used a number that isn't in the tool result, so a fixed sentence built from the result is shown instead."
           >
-            keyword fallback
+            fixed sentence
           </span>
         )}
-        {hasData && (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            className={`cursor-pointer rounded text-[11px] font-semibold text-[#6B6B6B] underline-offset-2 hover:text-[#1F1F1F] hover:underline ${FOCUS}`}
-          >
-            {open ? "Hide data" : "Show data"}
-          </button>
-        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className={`cursor-pointer rounded text-[11px] font-semibold text-[#6B6B6B] underline-offset-2 hover:text-[#1F1F1F] hover:underline ${FOCUS}`}
+        >
+          {open ? "Hide data" : "Show data"}
+        </button>
       </div>
       {open && (
         <div className="mt-2">
@@ -171,7 +168,7 @@ const MessageView = ({ m, onRetry }: { m: Message; onRetry: (q: string) => void 
     return (
       <div className="flex justify-start">
         <p className="m-0 rounded-[14px_14px_14px_4px] border border-[#F5CACA] bg-[#FDECEC] px-3.5 py-2.5 text-[13px] text-[#B42318]">
-          Something went wrong.{" "}
+          {m.message}{" "}
           <button
             type="button"
             onClick={() => onRetry(m.question)}
@@ -192,7 +189,7 @@ const MessageView = ({ m, onRetry }: { m: Message; onRetry: (q: string) => void 
           <RichText text={m.text} />
         </span>
       </p>
-      <ToolRow call={m.call} result={m.result} engine={m.engine} />
+      {m.kind === "answer" && <ToolRow call={m.call} result={m.result} checked={m.checked} />}
     </AssistantShell>
   );
 };
@@ -214,7 +211,7 @@ const TypingBubble = ({ pending }: { pending: Pending }) => (
           "Picking a tool…"
         ) : (
           <>
-            Running <span className="font-mono text-[11.5px]">{pending.call.name}</span>…
+            Running <span className="font-mono text-[11.5px]">{pending.tool}</span>…
           </>
         )}
       </span>
@@ -236,10 +233,12 @@ const useNarrow = () =>
 /* ---------------- page ---------------- */
 
 const SalesAssistantPage = () => {
-  const { menu } = useMenu();
+  const { menu, promotions } = useMenu();
   const now = useServerNow(60_000);
-  const today = dhakaDateKey(now);
-  const questions = questionsFor(today);
+  const today = menu ? zonedDate(now, menu.timeZone) : "";
+  const couponCode =
+    promotions?.cartDiscounts.find((d): d is CouponDiscount => d.type === "coupon")?.code ?? "coupon";
+  const questions = questionsFor(today, couponCode);
 
   const [status, setStatus] = useState<DataStatus>({ state: "loading" });
   const [messages, setMessages] = useState<Message[]>([]);
@@ -248,11 +247,6 @@ const SalesAssistantPage = () => {
   const nextId = useRef(1);
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  const optionName = useCallback(
-    (id: string) => menu?.groups.flatMap((g) => g.options).find((o) => o.id === id)?.name ?? id,
-    [menu],
-  );
 
   const loadOrders = useCallback(async (): Promise<StoredOrder[]> => {
     try {
@@ -295,42 +289,26 @@ const SalesAssistantPage = () => {
     setPending({ question, stage: "routing" });
 
     try {
-      // 1. Model picks the tool (server route; keyword fallback without a key).
-      const [{ call, engine: routeEngine }] = await Promise.all([
-        routeQuestion(question, dhakaDateKey(serverNow())),
-        wait(MIN_STAGE_MS),
-      ]);
-
-      if (call.name === "notInData") {
-        const result = { reason: call.args.reason };
-        push({
-          role: "assistant",
-          kind: "notInData",
-          text: phraseLocally("notInData", result, isBangla(question) ? "bn" : "en"),
-          call,
-          result,
-          engine: routeEngine,
-        });
-        return;
-      }
-
-      // 2. Code runs the tool on fresh orders — the only source of numbers.
-      setPending({ question, stage: "running", call });
-      const [orders] = await Promise.all([loadOrders(), wait(MIN_STAGE_MS)]);
-      const result = runTool(call, orders, optionName);
-
-      // 3. Model writes one sentence from those numbers (server rejects invented ones).
-      const { text, engine: phraseEngine } = await phraseAnswer(question, call, result);
-      push({
-        role: "assistant",
-        kind: "answer",
-        text,
-        call,
-        result,
-        engine: routeEngine === "gemini" && phraseEngine === "gemini" ? "gemini" : "local",
+      if (!menu) throw new Error("Menu not loaded yet");
+      // Gemini picks a tool; our code runs it on orders read now; Gemini phrases the result.
+      const reply = await askAssistant(question, {
+        generate: appGemini(),
+        loadOrders,
+        menu,
+        now: serverNow(),
+        onStage: (stage) =>
+          setPending(
+            stage.kind === "picking"
+              ? { question, stage: "routing" }
+              : { question, stage: "running", tool: stage.tool },
+          ),
       });
-    } catch {
-      push({ role: "assistant", kind: "error", question });
+      push({ role: "assistant", ...reply });
+    } catch (error) {
+      // Missing key, invalid key, quota and network errors each have their own message.
+      const message =
+        error instanceof GeminiError ? error.message : "Something went wrong. Try again.";
+      push({ role: "assistant", kind: "error", question, message });
     } finally {
       setPending(null);
       requestAnimationFrame(() => inputRef.current?.focus());

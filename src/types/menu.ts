@@ -6,8 +6,6 @@ export interface MenuOption {
   image: string;
   /** Ingredient id → units used per option unit. Omitted = unlimited. */
   ingredients?: Record<string, number>;
-  /** @deprecated legacy per-option stock; removed once the builder reads ingredient stock. */
-  stock?: number;
 }
 
 export interface MenuGroup {

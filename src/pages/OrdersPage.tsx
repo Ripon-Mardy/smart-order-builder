@@ -10,20 +10,26 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, Download, LoaderCircle, X } from "lucide-react";
-import type { StoredOrder } from "../features/orders/engine";
-import { FEATURED_COUPON, type PaymentMethod } from "../features/cart/coupons";
+import type { StoredOrder } from "../types/orders";
+import type { CouponDiscount } from "../types/promotions";
 import {
   bdt,
   bdtWhole,
   couponNotAppliedReason,
-  dhakaDateTime,
+  dateTimeIn,
   itemCount,
   METHOD_LABEL,
-  num,
-  num2,
 } from "../features/orders/format";
 import { getOrders } from "../service/orders.service";
-import { couponUsage, optionUnits, revenueByMethod, revenueOf } from "../features/orders/stats";
+import {
+  averageOrderValue,
+  bestSellingOption,
+  countOrders,
+  couponUsage,
+  revenueByPaymentMethod,
+  totalRevenue,
+} from "../features/orders/stats";
+import { formatBdt } from "../features/engine/money";
 import { useMenu } from "../hooks/useMenu";
 import { FOCUS, NewBadge, OrderDetail } from "../components/orders/OrderDetail";
 
@@ -41,7 +47,7 @@ const matches = (o: StoredOrder, f: FilterId) =>
   f === "all" ||
   (f === "seed" && o.source === "seed") ||
   (f === "new" && o.source === "checkout") ||
-  (f === "coupon" && !!o.pricing.coupon?.applied);
+  (f === "coupon" && !!o.coupon?.applied);
 
 type SortKey = "date" | "payable";
 interface Sort {
@@ -113,7 +119,7 @@ const StatCard = ({
 );
 
 const CouponBadge = ({ order }: { order: StoredOrder }) => {
-  const c = order.pricing.coupon;
+  const c = order.coupon;
   if (!c) return <span className="text-[#C9C6BF]" aria-label="No coupon">—</span>;
   if (c.applied)
     return (
@@ -176,7 +182,8 @@ const SortHeader = ({
 
 const OrdersPage = () => {
   const { state, retry } = useOrders();
-  const { menu } = useMenu();
+  const { menu, promotions } = useMenu();
+  const timeZone = menu?.timeZone ?? "UTC";
   const isDesktop = useIsDesktop();
   const [params, setParams] = useSearchParams();
 
@@ -195,37 +202,32 @@ const OrdersPage = () => {
   const filtered = useMemo(() => {
     const list = orders.filter((o) => matches(o, filter));
     const val = (o: StoredOrder) =>
-      sort.key === "date" ? Date.parse(o.createdAt) : o.pricing.payable;
+      sort.key === "date" ? Date.parse(o.createdAt) : o.totals.payable;
     return list.sort((a, b) => (sort.dir === "asc" ? 1 : -1) * (val(a) - val(b)));
   }, [orders, filter, sort]);
 
   const selected = filtered.find((o) => o.id === selectedId) ?? null;
 
   /* ---------- stats (from the filtered orders) ---------- */
+  // The coupon the stats card tracks comes from the promotions config.
+  const couponCode =
+    promotions?.cartDiscounts.find((d): d is CouponDiscount => d.type === "coupon")?.code ?? null;
+
   const stats = useMemo(() => {
-    const count = filtered.length;
-    const seedCount = filtered.filter((o) => o.source === "seed").length;
-    const revenue = revenueOf(filtered) / 100;
-    const code = FEATURED_COUPON.code;
-    const usage = couponUsage(filtered, code);
-    const methods = revenueByMethod(filtered);
-    const byMethod: Record<PaymentMethod, number> = {
-      card: methods.card.poisha / 100,
-      bkash: methods.bkash.poisha / 100,
-      cash: methods.cash.poisha / 100,
-    };
-    const best = optionUnits(filtered)[0] ?? null;
+    const usage = couponCode ? couponUsage(filtered, couponCode) : null;
     return {
-      count,
-      seedCount,
-      revenue,
-      code,
-      entered: usage.entered.length,
-      missed: usage.notApplied,
-      byMethod,
-      best,
+      count: countOrders(filtered),
+      seedCount: filtered.filter((o) => o.source === "seed").length,
+      revenue: totalRevenue(filtered),
+      average: averageOrderValue(filtered),
+      code: couponCode ?? "Coupon",
+      entered: usage?.entered ?? 0,
+      applied: usage?.applied ?? 0,
+      missed: usage?.notAppliedIds ?? [],
+      byMethod: revenueByPaymentMethod(filtered),
+      best: bestSellingOption(filtered),
     };
-  }, [filtered]);
+  }, [filtered, couponCode]);
 
   const optionName = (id: string) =>
     menu?.groups.flatMap((g) => g.options).find((o) => o.id === id)?.name ?? id;
@@ -275,7 +277,8 @@ const OrdersPage = () => {
   };
 
   const download = () => {
-    const blob = new Blob([JSON.stringify(filtered, null, 2) + "\n"], { type: "application/json" });
+    // Every order (seed + new), in the stored shape, as one JSON document.
+    const blob = new Blob([JSON.stringify(orders, null, 2) + "\n"], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: "orders.json" });
     a.click();
@@ -298,7 +301,7 @@ const OrdersPage = () => {
 
   /* ---------- render ---------- */
 
-  const revenueStr = num(stats.revenue);
+  const revenueStr = bdtWhole(stats.revenue);
   const tableMessage = (children: ReactNode) => (
     <tr>
       <td colSpan={8} className="px-4 py-12 text-center text-[13px] text-[#6B6B6B]">
@@ -334,19 +337,19 @@ const OrdersPage = () => {
         <section aria-label="Order stats" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Orders"
-            value={num(stats.count)}
+            value={String(stats.count)}
             sub={`${stats.seedCount} seed · ${stats.count - stats.seedCount} new`}
           />
           <StatCard label="Total revenue" value={revenueStr} suffix="BDT" />
           <StatCard
             label="Average order"
-            value={stats.count ? num2(stats.revenue / stats.count) : "—"}
+            value={stats.count ? formatBdt(stats.average) : "—"}
             suffix={stats.count ? "BDT" : undefined}
             sub={stats.count ? `${revenueStr} ÷ ${stats.count}` : "No orders"}
           />
           <StatCard
             label={`${stats.code} applied`}
-            value={stats.entered ? `${stats.entered - stats.missed.length} of ${stats.entered}` : "—"}
+            value={stats.entered ? `${stats.applied} of ${stats.entered}` : "—"}
             sub={
               !stats.entered
                 ? "Not entered on any order"
@@ -470,7 +473,7 @@ const OrdersPage = () => {
                           )}
                         </td>
                         <td className="px-4 whitespace-nowrap text-[#3F3F3F] tabular-nums">
-                          {dhakaDateTime(o.createdAt)}
+                          {dateTimeIn(o.createdAt, timeZone)}
                         </td>
                         <td className="px-4 text-right tabular-nums">{itemCount(o)}</td>
                         <td className="px-4">{METHOD_LABEL[o.paymentMethod]}</td>
@@ -478,15 +481,15 @@ const OrdersPage = () => {
                           <CouponBadge order={o} />
                         </td>
                         <td className="px-4 text-right tabular-nums">
-                          {o.pricing.discount > 0 ? (
-                            <span className="text-[#1E7B3C]">−{bdt(o.pricing.discount)}</span>
+                          {o.totals.cartDiscount ? (
+                            <span className="text-[#1E7B3C]">−{bdt(o.totals.cartDiscount.amount)}</span>
                           ) : (
                             <span className="text-[#C9C6BF]">—</span>
                           )}
                         </td>
-                        <td className="px-4 text-right text-[#3F3F3F] tabular-nums">{bdt(o.pricing.vat)}</td>
+                        <td className="px-4 text-right text-[#3F3F3F] tabular-nums">{bdt(o.totals.vat)}</td>
                         <td className="px-4 text-right font-bold text-[#1F1F1F] tabular-nums">
-                          {bdtWhole(o.pricing.payable)}
+                          {bdtWhole(o.totals.payable)}
                         </td>
                       </tr>
                     );
@@ -500,14 +503,15 @@ const OrdersPage = () => {
               <span>
                 Revenue by method:{" "}
                 <b className="font-semibold text-[#1F1F1F]">
-                  Card {num(stats.byMethod.card)} · bKash {num(stats.byMethod.bkash)} · Cash{" "}
-                  {num(stats.byMethod.cash)}
+                  {Object.entries(METHOD_LABEL)
+                    .map(([id, label]) => `${label} ${bdtWhole(stats.byMethod[id] ?? 0)}`)
+                    .join(" · ")}
                 </b>
               </span>
               <span>
                 Best seller:{" "}
                 <b className="font-semibold text-[#1F1F1F]">
-                  {stats.best ? `${optionName(stats.best[0])} (${stats.best[1]} units)` : "—"}
+                  {stats.best ? `${optionName(stats.best.optionId)} (${stats.best.units} units)` : "—"}
                 </b>
               </span>
             </div>
@@ -518,14 +522,14 @@ const OrdersPage = () => {
             aria-label="Order detail"
             className="hidden rounded-[14px] border border-[#E8E6E1] bg-white p-4 lg:sticky lg:top-6 lg:block"
           >
-            <OrderDetail order={selected} onCopy={copy} />
+            <OrderDetail order={selected} promotions={promotions} timeZone={timeZone} onCopy={copy} />
           </aside>
         </div>
       </div>
 
       {drawerVisible && (
         <Drawer onClose={() => setDrawerOpen(false)}>
-          <OrderDetail order={selected} onCopy={copy} />
+          <OrderDetail order={selected} promotions={promotions} timeZone={timeZone} onCopy={copy} />
         </Drawer>
       )}
 

@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import { Copy } from "lucide-react";
-import type { StoredOrder } from "../../features/orders/engine";
+import type { StoredOrder } from "../../types/orders";
+import type { Promotions } from "../../types/promotions";
 import {
   bdt,
   bdtWhole,
-  dhakaDateTime,
-  explainCoupon,
+  dateTimeIn,
+  explainOrder,
   itemCount,
   METHOD_LABEL,
 } from "../../features/orders/format";
@@ -93,9 +94,14 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
 
 export const OrderDetail = ({
   order,
+  promotions,
+  timeZone,
   onCopy,
 }: {
   order: StoredOrder | null;
+  promotions: Promotions | null;
+  /** The menu's zone; every time is shown in it, whatever the browser's zone is. */
+  timeZone: string;
   onCopy: (text: string) => void;
 }) => {
   if (!order)
@@ -105,9 +111,10 @@ export const OrderDetail = ({
       </p>
     );
 
-  const p = order.pricing;
+  const t = order.totals;
   const n = itemCount(order);
-  const explanation = explainCoupon(order);
+  const explanation = promotions ? explainOrder(order, promotions, timeZone) : null;
+  const place = timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
 
   return (
     <div>
@@ -117,10 +124,10 @@ export const OrderDetail = ({
           {order.source === "checkout" && <NewBadge />}
         </div>
         <p className="m-0 mt-1 text-[12px] text-[#6B6B6B] tabular-nums">
-          {dhakaDateTime(order.createdAt)} Dhaka · {METHOD_LABEL[order.paymentMethod]} · {n} item
+          {dateTimeIn(order.createdAt, timeZone)} {place} · {METHOD_LABEL[order.paymentMethod]} · {n} item
           {n === 1 ? "" : "s"}
         </p>
-        <p className="sr-only">Payable {bdtWhole(p.payable)} BDT</p>
+        <p className="sr-only">Payable {bdtWhole(t.payable)} {order.currency}</p>
       </div>
 
       {explanation && (
@@ -130,19 +137,19 @@ export const OrderDetail = ({
       )}
 
       <dl className="m-0 mt-3.5 flex flex-col gap-2 text-[13px]">
-        <Row label="Subtotal">{bdt(p.subtotal)}</Row>
-        <Row label="Discount">
-          {p.discount > 0 ? (
-            <span className="text-[#1E7B3C]">−{bdt(p.discount)}</span>
+        <Row label="Subtotal">{bdt(t.subtotal)}</Row>
+        <Row label={t.cartDiscount ? `Discount (${t.cartDiscount.id})` : "Discount"}>
+          {t.cartDiscount ? (
+            <span className="text-[#1E7B3C]">−{bdt(t.cartDiscount.amount)}</span>
           ) : (
             <span className="text-[#A3A19C]">—</span>
           )}
         </Row>
-        <Row label="VAT">{bdt(p.vat)}</Row>
+        <Row label="VAT">{bdt(t.vat)}</Row>
         <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-[#EEECE8] pt-3">
           <dt className="text-[13px] font-semibold text-[#1F1F1F]">Payable</dt>
           <dd className="m-0 text-[18px] font-bold text-[#1F1F1F] tabular-nums">
-            {bdtWhole(p.payable)} <span className="text-[12px] font-medium text-[#6B6B6B]">BDT</span>
+            {bdtWhole(t.payable)} <span className="text-[12px] font-medium text-[#6B6B6B]">{order.currency}</span>
           </dd>
         </div>
       </dl>
