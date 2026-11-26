@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "answers": "tsx scripts/answers.ts"
   },
   "dependencies": {
     "lucide-react": "^1.79.0",
@@ -34,6 +35,7 @@
     "globals": "^17.13.0",
     "jsdom": "^31.0.1",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.72.1",
     "vite": "^8.3.6",
