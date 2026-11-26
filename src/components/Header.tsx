@@ -2,6 +2,8 @@ import { NavLink } from "react-router-dom";
 import { Clock } from "lucide-react";
 import { useLiveClock } from "../hooks/useLiveClock";
 import { useCart } from "../features/cart/CartContext";
+import { serverOffsetMs } from "../features/cart/serverClock";
+import { useMenu } from "../hooks/useMenu";
 
 const NAV_ITEMS = [
   { to: "/", label: "Build", end: true },
@@ -10,11 +12,11 @@ const NAV_ITEMS = [
   { to: "/assistant", label: "Sales assistant" },
 ] as const;
 
-const HEADER_CONFIG = {
-  /** IANA zone the live header clock is rendered in. */
-  timeZone: "Asia/Dhaka",
-  locationLabel: "Dhaka",
-  offsetLabel: "In sync with your clock",
+/** "Server is 90 s ahead of your clock" — the offset the client measured from API responses. */
+const offsetText = (offsetMs: number) => {
+  const seconds = Math.round(offsetMs / 1000);
+  if (seconds === 0) return "In sync with your clock";
+  return `Server is ${Math.abs(seconds)} s ${seconds > 0 ? "ahead of" : "behind"} your clock`;
 };
 
 const TAB_BASE =
@@ -23,9 +25,12 @@ const TAB_IDLE = "font-medium text-stone-700 hover:bg-stone-100";
 const TAB_ACTIVE = "bg-orange-50 font-semibold text-orange-700";
 
 export default function Header() {
-  const { timeZone, locationLabel, offsetLabel } = HEADER_CONFIG;
+  const { menu } = useMenu();
+  const timeZone = menu?.timeZone ?? "UTC";
+  const locationLabel = timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
   const { count: cartCount } = useCart();
   const serverTime = useLiveClock(timeZone);
+  const offsetLabel = offsetText(serverOffsetMs());
 
   return (
     <header className="border-b border-stone-200 bg-white text-stone-900">

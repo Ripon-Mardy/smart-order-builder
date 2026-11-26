@@ -705,7 +705,7 @@ const CartPage = () => {
                   id="coupon"
                   value={couponInput}
                   readOnly={!!coupon}
-                  placeholder="e.g. MORNING15"
+                  placeholder={couponDeal ? `e.g. ${couponDeal.code}` : "Coupon code"}
                   autoComplete="off"
                   spellCheck={false}
                   onChange={(e) => {

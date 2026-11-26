@@ -318,7 +318,7 @@ const OrdersPage = () => {
           <div>
             <h1 className="m-0 text-[28px] leading-tight font-bold text-[#1F1F1F]">Orders</h1>
             <p className="m-0 mt-1 max-w-[520px] text-[13px] leading-normal text-[#6B6B6B]">
-              Seed orders are priced by the engine at their createdAt time (Asia/Dhaka). Every
+              Seed orders are priced by the engine at their createdAt time ({timeZone}). Every
               order is stored as JSON with money in poisha.
             </p>
           </div>
