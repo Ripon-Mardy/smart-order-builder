@@ -2,22 +2,20 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, Lock, Minus, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
-import type {
-  Menu,
-  MenuGroup,
-  RequiresRule,
-  Selection,
-  Violation,
-} from "../../types/menu";
-import { getCatalog } from "../../service/menu.service";
+import type { MenuGroup, MenuOption, RequiresRule, Selection, Violation } from "../../types/menu";
+import type { FreeCheapestDiscount } from "../../types/promotions";
 import Cart from "./Cart";
-import { useCart, type CartItemOption } from "../../features/cart/CartContext";
-import { validate } from "../../features/engine/validate";
+import { isLineActive, useCart } from "../../features/cart/CartContext";
 import {
-  EXTRAS_GROUP_ID,
-  freeExtras,
-  price,
-} from "../../features/engine/pricing";
+  availableForBuilder,
+  isSingleChoice,
+  isToggleGroup,
+} from "../../features/cart/describeItem";
+import { validate } from "../../features/engine/validate";
+import { findOption, freeCheapestUnits } from "../../features/engine/pricing";
+import { remainingUnits } from "../../features/engine/stock";
+import { formatBdtCompact } from "../../features/engine/money";
+import { useMenu } from "../../hooks/useMenu";
 
 const OptionImage = ({ src }: { src: string }) => (
   <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-[#F5F3EF]">
@@ -48,42 +46,25 @@ const StepButton = ({
 );
 
 const Break = () => {
-  const [menu, setMenu] = useState<Menu | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [selectedBread, setSelectedBread] = useState<string | null>(null);
-  const [qty, setQty] = useState<Selection>({});
-  const [sauceSel, setSauceSel] = useState<Selection>({});
+  const { menu, promotions, error, retry } = useMenu();
+  const [selection, setSelection] = useState<Selection>({});
+  const [quantity, setQuantity] = useState(1);
   const [toast, setToast] = useState<string | null>(null);
 
-  // "Edit" from the cart opens /?edit=<itemId>: prefill that item's selection once.
+  // "Edit" from the cart opens /?edit=<lineId>: prefill that line's options and qty once.
   const [params] = useSearchParams();
-  const { items: cartItems } = useCart();
-  const editing = cartItems.find((i) => i.id === params.get("edit")) ?? null;
+  const { lines, stock } = useCart();
+  const editing = lines.find((l) => l.id === params.get("edit")) ?? null;
+  const editingActive = editing !== null && isLineActive(editing);
   const [prefilledFor, setPrefilledFor] = useState<string | null>(null);
-  if (menu && editing?.selection && prefilledFor !== editing.id) {
+  if (editing && prefilledFor !== editing.id) {
     setPrefilledFor(editing.id);
-    const groupOf = (id: string) =>
-      menu.groups.find((g) => g.options.some((o) => o.id === id))?.id;
-    const nextQty: Selection = {};
-    const nextSauce: Selection = {};
-    let nextBread: string | null = null;
-    for (const [id, n] of Object.entries(editing.selection)) {
-      if (n <= 0) continue;
-      const gid = groupOf(id);
-      if (gid === "bread") nextBread = id;
-      else if (gid === "sauce") nextSauce[id] = n;
-      else if (gid) nextQty[id] = n;
-    }
-    setSelectedBread(nextBread);
-    setQty(nextQty);
-    setSauceSel(nextSauce);
+    setSelection(editing.options);
+    setQuantity(editing.qty);
   }
 
-  const selection: Selection = {
-    ...qty,
-    ...sauceSel,
-    ...(selectedBread ? { [selectedBread]: 1 } : {}),
-  };
+  // Stock this build may use: shared with every cart line (plus the edited line's own hold).
+  const available = availableForBuilder(stock, editing, editingActive);
 
   // hide violations until the user starts picking something
   const hasSelection = Object.values(selection).some((q) => q > 0);
@@ -91,22 +72,10 @@ const Break = () => {
     ? validate(selection, menu?.groups ?? [], menu?.rules ?? [])
     : [];
 
-  const breakdown = menu ? price(selection, menu) : null;
-
   const clearSelection = () => {
-    setSelectedBread(null);
-    setQty({});
-    setSauceSel({});
+    setSelection({});
+    setQuantity(1);
   };
-
-  // fetch menu
-  useEffect(() => {
-    getCatalog()
-      .then((catalog) => setMenu(catalog.menu))
-      .catch((e) =>
-        setError(e instanceof Error ? e.message : "Something went wrong"),
-      );
-  }, []);
 
   // auto-dismiss toast
   useEffect(() => {
@@ -119,17 +88,33 @@ const Break = () => {
     Object.keys(selection).filter((id) => selection[id] > 0),
   );
 
-  // --- rule helpers ---
-  const optionName = (id: string) =>
-    menu?.groups.flatMap((g) => g.options).find((o) => o.id === id)?.name ?? id;
+  /** Units of one option in the current build. */
+  const qtyOf = (id: string) => selection[id] ?? 0;
 
-  const breadOption = menu?.groups
-    .find((g) => g.id === "bread")
-    ?.options.find((o) => o.id === selectedBread);
-  // Chips in the cart: everything except the bread, which names the item.
-  const cartOptions: CartItemOption[] = Object.keys(selection)
-    .filter((id) => selection[id] > 0 && id !== selectedBread)
-    .map((id) => ({ id, name: optionName(id), qty: selection[id] }));
+  /** Set one option's quantity; 0 removes it from the build. */
+  const setOptionQty = (id: string, q: number) =>
+    setSelection((prev) => {
+      const next = { ...prev };
+      if (q <= 0) delete next[id];
+      else next[id] = q;
+      return next;
+    });
+
+  /** Pick one option of a single-choice group, clearing the group's other options. */
+  const pickSingle = (group: MenuGroup, id: string) =>
+    setSelection((prev) => {
+      const next = { ...prev };
+      for (const o of group.options) delete next[o.id];
+      next[id] = 1;
+      return next;
+    });
+
+  /** How many more units of an option fit in the shared stock right now (Infinity = unlimited). */
+  const remainingFor = (option: MenuOption, build: Selection = selection) =>
+    menu ? remainingUnits(option, build, quantity, available, menu) : Infinity;
+
+  // --- rule helpers ---
+  const optionName = (id: string) => (menu ? findOption(menu, id)?.name : undefined) ?? id;
 
   const requiresRuleFor = (optionId: string) =>
     menu?.rules.find(
@@ -144,17 +129,20 @@ const Break = () => {
       : undefined;
   };
 
-  // drop sauces whose requirement is no longer met
-  const orphanedSauces = Object.keys(sauceSel).filter(
-    (id) => sauceSel[id] > 0 && unmetRequires(id),
+  // drop toggled options (e.g. a sauce) whose requirement is no longer met
+  const toggleIds = new Set(
+    menu?.groups.filter(isToggleGroup).flatMap((g) => g.options.map((o) => o.id)) ?? [],
   );
-  if (orphanedSauces.length > 0) {
-    setSauceSel((prev) => {
+  const orphaned = Object.keys(selection).filter(
+    (id) => toggleIds.has(id) && selection[id] > 0 && unmetRequires(id),
+  );
+  if (orphaned.length > 0) {
+    setSelection((prev) => {
       const next = { ...prev };
-      orphanedSauces.forEach((id) => delete next[id]);
+      orphaned.forEach((id) => delete next[id]);
       return next;
     });
-    const id = orphanedSauces[0];
+    const id = orphaned[0];
     const required = unmetRequires(id)!.requiredOptionIds.map(optionName);
     setToast(`${optionName(id)} removed — requires ${required.join(" or ")}`);
   }
@@ -163,6 +151,13 @@ const Break = () => {
     return (
       <div>
         <h2>{error}</h2>
+        <button
+          type="button"
+          onClick={retry}
+          className="mt-2 cursor-pointer rounded-lg border border-[#E0DED9] bg-white px-4 py-2 text-sm font-semibold text-[#1F1F1F] hover:bg-[#F7F6F4]"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -180,22 +175,8 @@ const Break = () => {
     )?.id;
   };
 
-  // engine messages use raw ids for rules — turn them into readable text
-  const violationText = (v: Violation) => {
-    const rule = ruleById(v.ruleId);
-    if (!rule) return v.message;
-    const trigger = optionName(rule.triggerOptionId);
-    if (rule.type === "requires") {
-      return `${trigger} requires ${rule.requiredOptionIds.map(optionName).join(" or ")}`;
-    }
-    if (rule.type === "excludes") {
-      const conflicts = rule.excludedOptionIds
-        .filter((id) => pickedIds.has(id))
-        .map(optionName);
-      return `${trigger} can't be combined with ${conflicts.join(" or ")}`;
-    }
-    return v.message;
-  };
+  // the engine's messages are already readable (option names, ranges)
+  const violationText = (v: Violation) => v.message;
 
   // --- shared section shell: header, body, error footer ---
   const renderSection = (
@@ -277,7 +258,7 @@ const Break = () => {
   );
 
   const priceLabel = (price: number) =>
-    price === 0 ? "Included" : `+${price}`;
+    price === 0 ? "Included" : `+${formatBdtCompact(price)}`;
 
   const checkMark = (checked: boolean, shape: string) => (
     <span
@@ -292,13 +273,17 @@ const Break = () => {
     </span>
   );
 
-  // --- bread: single choice ---
+  // --- single choice (e.g. bread): pick exactly one ---
   const renderBread = (group: MenuGroup) => {
     const max = group.max ?? 1;
+    const picked = group.options.find((o) => qtyOf(o.id) > 0);
+    // Alternatives are judged without the group's current pick (it would be swapped out).
+    const withoutPick: Selection = { ...selection };
+    for (const o of group.options) delete withoutPick[o.id];
 
     return renderSection(group, {
       badges: badge(`Pick ${max}`),
-      counter: `${selectedBread ? 1 : 0} / ${max}`,
+      counter: `${picked ? 1 : 0} / ${max}`,
       children: (
         <div
           role="radiogroup"
@@ -306,9 +291,11 @@ const Break = () => {
           className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {group.options.map((option) => {
-            const soldOut = option.stock === 0;
-            const lowStock = option.stock !== undefined && option.stock <= 3;
-            const checked = selectedBread === option.id;
+            const checked = picked?.id === option.id;
+            const left = remainingFor(option, withoutPick);
+            const limited = Number.isFinite(left);
+            const soldOut = left === 0 && !checked;
+            const lowStock = limited && left <= 3;
 
             return (
               <label
@@ -327,7 +314,7 @@ const Break = () => {
                   value={option.id}
                   checked={checked}
                   disabled={soldOut}
-                  onChange={() => setSelectedBread(option.id)}
+                  onChange={() => pickSingle(group, option.id)}
                   className="sr-only"
                 />
                 <OptionImage src={option.image} />
@@ -335,7 +322,7 @@ const Break = () => {
                   <span className="block truncate text-[15px] font-bold text-[#1F1F1F]">
                     {option.name}
                   </span>
-                  {option.stock !== undefined && (
+                  {limited && (
                     <span
                       className={`block text-xs ${
                         lowStock && !soldOut
@@ -343,7 +330,7 @@ const Break = () => {
                           : "text-neutral-500"
                       }`}
                     >
-                      {soldOut ? "Sold out" : `${option.stock} left`}
+                      {soldOut ? "Sold out" : `${left} left`}
                     </span>
                   )}
                 </span>
@@ -374,18 +361,20 @@ const Break = () => {
         ? override.max
         : (group.max ?? Infinity);
     const step = group.step ?? 1;
-    const total = group.options.reduce((sum, o) => sum + (qty[o.id] ?? 0), 0);
+    const total = group.options.reduce((sum, o) => sum + qtyOf(o.id), 0);
 
-    // Promo (extras only): every 3rd unit — the cheapest units are free.
-    const promo = group.id === EXTRAS_GROUP_ID;
-    const freeUnits = promo ? freeExtras(qty, group.options) : [];
-    const saved = freeUnits.reduce((sum, o) => sum + o.price, 0);
+    // Free-cheapest deal on this group (from promotions), e.g. every 3rd extra free.
+    const freeDeal = promotions?.itemDiscounts.find(
+      (d): d is FreeCheapestDiscount => d.type === "freeCheapest" && d.groupId === group.id,
+    );
+    const freeUnits = freeDeal && menu ? freeCheapestUnits(freeDeal, selection, menu) : {};
+    const saved = Object.entries(freeUnits).reduce(
+      (sum, [id, count]) => sum + (menu ? (findOption(menu, id)?.price ?? 0) : 0) * count,
+      0,
+    );
 
     const changeQty = (id: string, delta: number) =>
-      setQty((prev) => ({
-        ...prev,
-        [id]: Math.max(0, (prev[id] ?? 0) + delta),
-      }));
+      setOptionQty(id, Math.max(0, qtyOf(id) + delta));
 
     return renderSection(group, {
       badges: (
@@ -396,9 +385,9 @@ const Break = () => {
               {step > 1 && ` · steps of ${step}`}
             </>,
           )}
-          {promo && (
+          {freeDeal && (
             <span className="rounded-full border border-[#BFE5CB] bg-[#E7F6EC] px-2 py-0.5 text-xs font-semibold text-[#1E7B3C]">
-              Every 3rd cheapest free
+              {freeDeal?.label}
             </span>
           )}
         </>
@@ -411,16 +400,16 @@ const Break = () => {
               aria-live="polite"
               className="mt-1.5 text-[13px] font-medium text-[#1E7B3C]"
             >
-              You saved +{saved}
+              You saved +{formatBdtCompact(saved)}
             </p>
           )}
 
           <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {group.options.map((option) => {
-              const q = qty[option.id] ?? 0;
-              const remaining =
-                option.stock !== undefined ? option.stock - q : undefined;
-              const free = freeUnits.filter((o) => o.id === option.id).length;
+              const q = qtyOf(option.id);
+              const left = remainingFor(option);
+              const remaining = Number.isFinite(left) ? left : undefined;
+              const free = freeUnits[option.id] ?? 0;
               const canIncrease =
                 total < max && (remaining === undefined || remaining > 0);
 
@@ -449,7 +438,7 @@ const Break = () => {
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1">
                       <span className="text-[13px] font-medium text-neutral-500 tabular-nums">
-                        +{option.price}
+                        +{formatBdtCompact(option.price)}
                       </span>
                       {free > 0 && (
                         <span className="rounded-full border border-[#BFE5CB] bg-[#E7F6EC] px-1.5 py-px text-[11px] font-semibold text-[#1E7B3C]">
@@ -497,16 +486,10 @@ const Break = () => {
   const renderSauce = (group: MenuGroup) => {
     const maxKinds = group.maxDistinct ?? 2;
     const perOption = group.maxPerOption ?? 1;
-    const kinds = group.options.filter((o) => (sauceSel[o.id] ?? 0) > 0).length;
+    const kinds = group.options.filter((o) => qtyOf(o.id) > 0).length;
     const full = kinds >= maxKinds;
 
-    const toggle = (id: string) =>
-      setSauceSel((prev) => {
-        const next = { ...prev };
-        if (next[id]) delete next[id];
-        else next[id] = perOption;
-        return next;
-      });
+    const toggle = (id: string) => setOptionQty(id, qtyOf(id) > 0 ? 0 : perOption);
 
     return renderSection(group, {
       badges: badge(`Up to ${maxKinds} kinds · ${perOption} each`),
@@ -518,10 +501,11 @@ const Break = () => {
           className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {group.options.map((option) => {
-            const checked = (sauceSel[option.id] ?? 0) > 0;
+            const checked = qtyOf(option.id) > 0;
             const rule = requiresRuleFor(option.id);
             const locked = !checked && !!unmetRequires(option.id);
-            const capped = !checked && full;
+            const left = remainingFor(option);
+            const capped = !checked && (full || left === 0);
             const disabled = locked || capped;
             const reasonId = `${option.id}-lock-reason`;
 
@@ -533,9 +517,9 @@ const Break = () => {
               : undefined;
             const subText = rule
               ? `Needs ${requiredNames.join(" or ")}`
-              : option.stock === undefined
-                ? "Unlimited"
-                : `${option.stock} left`;
+              : Number.isFinite(left)
+                ? `${left} left`
+                : "Unlimited";
 
             return (
               <label
@@ -601,10 +585,11 @@ const Break = () => {
     });
   };
 
+  // choose the control from the group's shape, never from its id
   const renderGroup = (group: MenuGroup) =>
-    group.id === "bread"
+    isSingleChoice(group)
       ? renderBread(group)
-      : group.id === "sauce"
+      : isToggleGroup(group)
         ? renderSauce(group)
         : renderQuantity(group);
 
@@ -639,7 +624,7 @@ const Break = () => {
             <div className="mt-6 inline-flex items-baseline gap-2 rounded-full bg-white/15 px-4 py-2 backdrop-blur-sm">
               <span className="text-sm text-orange-50">Starting at</span>
               <span className="text-xl font-bold tabular-nums">
-                {menu.currency} {menu.basePrice}
+                {menu.currency} {formatBdtCompact(menu.basePrice)}
               </span>
             </div>
           )}
@@ -653,26 +638,17 @@ const Break = () => {
 
           <Cart
             key={editing?.id ?? "new"}
+            menu={menu}
+            promotions={promotions}
             editing={editing}
+            editExpired={editing !== null && !editingActive}
             selection={selection}
-            image={breadOption?.image}
-            options={cartOptions}
-            currency={menu?.currency ?? ""}
-            breakdown={breakdown}
+            quantity={quantity}
+            onQuantityChange={setQuantity}
+            available={available}
             issues={[...new Set(violations.map(violationText))]}
             onClear={clearSelection}
             hasSelection={hasSelection}
-            itemName={
-              breadOption ? `${breadOption.name} breakfast` : (menu?.name ?? "Breakfast")
-            }
-            description={Object.keys(selection)
-              .filter((id) => selection[id] > 0)
-              .map((id) =>
-                selection[id] > 1
-                  ? `${selection[id]}× ${optionName(id)}`
-                  : optionName(id),
-              )
-              .join(" · ")}
           />
         </div>
       </div>

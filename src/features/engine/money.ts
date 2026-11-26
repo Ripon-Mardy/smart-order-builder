@@ -30,3 +30,7 @@ export const formatBdt = (amount: number): string => {
 /** 158500 → "1,585" — for amounts already rounded to whole BDT. */
 export const formatWholeBdt = (amount: number): string =>
   `${amount < 0 ? "-" : ""}${groupThousands(Math.floor(Math.abs(amount) / 100))}`;
+
+/** 6000 → "60", 6050 → "60.50" — option prices, where most are whole BDT. */
+export const formatBdtCompact = (amount: number): string =>
+  amount % 100 === 0 ? formatWholeBdt(amount) : formatBdt(amount);

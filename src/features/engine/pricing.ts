@@ -84,20 +84,32 @@ export const unitSubtotal = (options: Selection, menu: Menu): number =>
 
 /* ---------------- step 2: item discounts ---------------- */
 
-/** Free-cheapest (P2): every `every` units, the cheapest floor(n / every) units cost nothing. */
-const freeCheapestAmount = (d: FreeCheapestDiscount, options: Selection, menu: Menu): number => {
+/** Free-cheapest (P2): which units are free — option id → free count. Cheapest units first. */
+export const freeCheapestUnits = (
+  d: FreeCheapestDiscount,
+  options: Selection,
+  menu: Menu,
+): Record<string, number> => {
   const group = menu.groups.find((g) => g.id === d.groupId);
-  if (!group) return 0;
-  const unitPrices: number[] = [];
+  if (!group) return {};
+  const units: MenuOption[] = [];
   for (const option of group.options) {
-    for (let i = 0; i < (options[option.id] ?? 0); i++) unitPrices.push(option.price);
+    for (let i = 0; i < (options[option.id] ?? 0); i++) units.push(option);
   }
-  const freeCount = Math.floor(unitPrices.length / d.every);
-  return unitPrices
-    .sort((a, b) => a - b)
-    .slice(0, freeCount)
-    .reduce((sum, price) => sum + price, 0);
+  const freeCount = Math.floor(units.length / d.every);
+  const free: Record<string, number> = {};
+  for (const option of units.sort((a, b) => a.price - b.price).slice(0, freeCount)) {
+    free[option.id] = (free[option.id] ?? 0) + 1;
+  }
+  return free;
 };
+
+/** Free-cheapest (P2): every `every` units, the cheapest floor(n / every) units cost nothing. */
+const freeCheapestAmount = (d: FreeCheapestDiscount, options: Selection, menu: Menu): number =>
+  Object.entries(freeCheapestUnits(d, options, menu)).reduce(
+    (sum, [id, count]) => sum + (findOption(menu, id)?.price ?? 0) * count,
+    0,
+  );
 
 /** Percent-when (P1): percent off the running amount if every group has enough units. */
 const percentWhenAmount = (

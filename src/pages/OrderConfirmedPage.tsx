@@ -1,13 +1,15 @@
 import { Link, useLocation, useParams } from "react-router-dom";
 import { Check } from "lucide-react";
-import type { PlacedOrder } from "../service/checkout.service";
+import type { StoredOrder } from "../types/orders";
+import { formatWholeBdt } from "../features/engine/money";
 
 const METHOD_LABEL = { card: "Card", bkash: "bKash", cash: "Cash at pickup" };
 
 const OrderConfirmedPage = () => {
   const { orderId } = useParams();
-  const order = (useLocation().state as { order?: PlacedOrder } | null)?.order;
-  const cash = order?.method === "cash";
+  const order = (useLocation().state as { order?: StoredOrder } | null)?.order;
+  const cash = order?.paymentMethod === "cash";
+  const itemCount = order ? order.lines.reduce((sum, l) => sum + l.qty, 0) : 0;
 
   return (
     <main className="min-h-screen bg-[#F7F6F4]">
@@ -20,19 +22,20 @@ const OrderConfirmedPage = () => {
         </h1>
         <p className="m-0 mt-2 text-[13px] text-[#6B6B6B]">
           Order <span className="font-semibold text-[#1F1F1F]">{orderId}</span>
-          {order && ` · ${order.itemCount} item${order.itemCount === 1 ? "" : "s"}`}
+          {order && ` · ${itemCount} item${itemCount === 1 ? "" : "s"}`}
         </p>
 
         {order && (
           <dl className="m-0 mt-6 flex flex-col gap-2 rounded-[14px] border border-[#E8E6E1] bg-white p-5 text-left text-[13px]">
             <div className="flex justify-between">
               <dt className="text-[#6B6B6B]">Payment</dt>
-              <dd className="m-0 font-medium text-[#1F1F1F]">{METHOD_LABEL[order.method]}</dd>
+              <dd className="m-0 font-medium text-[#1F1F1F]">{METHOD_LABEL[order.paymentMethod]}</dd>
             </div>
             <div className="flex items-baseline justify-between">
               <dt className="text-[#6B6B6B]">{cash ? "Due at pickup" : "Paid"}</dt>
               <dd className="m-0 text-[17px] font-bold text-[#1F1F1F] tabular-nums">
-                {order.payable} <span className="text-[12px] font-medium text-[#6B6B6B]">BDT</span>
+                {formatWholeBdt(order.totals.payable)}{" "}
+                <span className="text-[12px] font-medium text-[#6B6B6B]">{order.currency}</span>
               </dd>
             </div>
           </dl>

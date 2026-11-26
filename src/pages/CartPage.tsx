@@ -18,52 +18,39 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import {
-  HOLD_MS,
-  MAX_ITEM_QUANTITY,
-  useCart,
-  type CartItem,
-} from "../features/cart/CartContext";
-import {
-  couponLabel,
-  couponMinutesLeft,
-  FEATURED_COUPON,
-  findCoupon,
-  type Coupon,
-  type PaymentMethod,
-} from "../features/cart/coupons";
-import { quote } from "../features/cart/checkout";
-import { priceLine } from "../features/orders/engine";
-import { useMenu } from "../hooks/useMenu";
-import type { Menu } from "../types/menu";
+import { useCart } from "../features/cart/CartContext";
+import { describeItem, type ItemDescription } from "../features/cart/describeItem";
 import { useServerNow } from "../features/cart/serverClock";
-import { placeOrder, validateCoupon } from "../service/checkout.service";
+import { priceCart, priceUnit } from "../features/engine/pricing";
+import { formatBdt, formatWholeBdt } from "../features/engine/money";
+import { parseHourMinute, zonedMinutes } from "../features/engine/time";
+import { useMenu } from "../hooks/useMenu";
+import type { CartLine, PaymentMethod } from "../types/cart";
+import type { CouponDiscount } from "../types/promotions";
+import { checkCoupon, payForCart } from "../service/checkout.service";
+import { ApiError, newIdempotencyKey } from "../service/http";
 
-const money = (n: number) => n.toFixed(2);
+const money = (poisha: number) => formatBdt(poisha);
 const FOCUS =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B5461B]/30";
-const FALLBACK_IMAGE = "/images/bread/toast.svg";
 const REMOVE_MS = 220;
 const LAST_MINUTE_MS = 60_000;
-// Until the menu loads, items are priced at their stored unit price.
-const NO_MENU: Menu = { id: "", name: "", basePrice: 0, currency: "BDT", timeZone: "UTC", maxItemQuantity: 1, reservationMinutes: 0, groups: [], rules: [] };
-
-/** Unit price before cart-level discounts, from the same engine the server uses. */
-const unitPriceOf = (menu: Menu | null, item: CartItem) =>
-  menu && item.selection
-    ? priceLine(menu, { qty: 1, options: item.selection }).unitSubtotal / 100
-    : item.unitPrice;
 
 type HoldTone = "normal" | "lastMinute" | "expired";
 
-const holdOf = (item: CartItem, now: number) => {
-  const ms = Math.max(0, item.addedAt + HOLD_MS - now);
+/** Hold state of a line by the server clock: ms left, colour tone, "04:29" label. */
+const holdOf = (line: CartLine, now: number) => {
+  const ms = line.status === "expired" ? 0 : Math.max(0, line.expiresAt - now);
   const tone: HoldTone =
     ms === 0 ? "expired" : ms <= LAST_MINUTE_MS ? "lastMinute" : "normal";
   const s = Math.ceil(ms / 1000);
   const label = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  return { ms, tone, label };
+  return { ms, tone, label, total: line.expiresAt - line.reservedAt };
 };
+
+/** A message the customer can act on, for a failed cart or checkout call. */
+const errorMessage = (error: unknown) =>
+  error instanceof ApiError ? error.message : "Couldn't reach the server. Please retry.";
 
 /* ---------------- animated number ---------------- */
 
@@ -107,8 +94,13 @@ const TONE_FILL: Record<HoldTone, string> = {
 };
 
 interface ItemCardProps {
-  item: CartItem;
+  line: CartLine;
+  description: ItemDescription;
+  /** Unit price in poisha after item discounts. */
   unitPrice: number;
+  maxQuantity: number;
+  /** Last problem with this line (e.g. "Short: 2 egg"), if any. */
+  message: string | null;
   now: number;
   removing: boolean;
   onQuantity: (qty: number) => void;
@@ -118,8 +110,11 @@ interface ItemCardProps {
 }
 
 const ItemCard = ({
-  item,
+  line,
+  description,
   unitPrice,
+  maxQuantity,
+  message,
   now,
   removing,
   onQuantity,
@@ -127,10 +122,11 @@ const ItemCard = ({
   onRemove,
   onRehold,
 }: ItemCardProps) => {
-  const hold = holdOf(item, now);
+  const hold = holdOf(line, now);
   const expired = hold.tone === "expired";
-  const options = item.options ?? [];
-  const lineTotal = unitPrice * item.quantity;
+  const options = description.chips;
+  const item = { name: description.name, image: description.image, quantity: line.qty };
+  const lineTotal = unitPrice * line.qty;
 
   return (
     // Collapses via grid rows so the cards below slide up on remove.
@@ -150,7 +146,7 @@ const ItemCard = ({
             <div className="flex items-start gap-3">
               <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[#F5F3EF]">
                 <img
-                  src={item.image ?? FALLBACK_IMAGE}
+                  src={item.image ?? undefined}
                   alt=""
                   className="size-8 object-contain"
                 />
@@ -174,13 +170,7 @@ const ItemCard = ({
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  item.description && (
-                    <p className="m-0 mt-1 text-[12px] text-[#6B6B6B]">
-                      {item.description}
-                    </p>
-                  )
-                )}
+                ) : null}
               </div>
               <div className="shrink-0 text-right">
                 <p className="m-0 text-[16px] font-bold text-[#1F1F1F] tabular-nums">
@@ -212,7 +202,7 @@ const ItemCard = ({
                   >
                     <span
                       className={`block h-full rounded-full transition-[width] duration-1000 ease-linear motion-reduce:transition-none ${TONE_FILL[hold.tone]}`}
-                      style={{ width: `${(hold.ms / HOLD_MS) * 100}%` }}
+                      style={{ width: `${(hold.ms / hold.total) * 100}%` }}
                     />
                   </span>
                 )}
@@ -240,7 +230,7 @@ const ItemCard = ({
                   <button
                     type="button"
                     aria-label={`Increase quantity of ${item.name}`}
-                    disabled={item.quantity >= MAX_ITEM_QUANTITY || expired}
+                    disabled={item.quantity >= maxQuantity || expired}
                     onClick={() => onQuantity(item.quantity + 1)}
                     className={`flex size-[34px] cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DE] bg-white text-[#1F1F1F] transition hover:bg-[#F7F6F4] active:scale-95 disabled:cursor-not-allowed disabled:text-stone-300 disabled:active:scale-100 ${FOCUS}`}
                   >
@@ -248,7 +238,7 @@ const ItemCard = ({
                   </button>
                 </div>
 
-                {item.selection && (
+                {!expired && (
                   <button
                     type="button"
                     onClick={onEdit}
@@ -272,6 +262,12 @@ const ItemCard = ({
             </div>
           </div>
 
+          {message && (
+            <p role="alert" className="m-0 mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[#FDECEC] px-3 py-2 text-[12px] text-[#B42318]">
+              <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+              {message}
+            </p>
+          )}
           {expired && (
             <p className="m-0 mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[#FDECEC] px-3 py-2 text-[12px] text-[#B42318]">
               <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -388,17 +384,19 @@ type CouponStatus = "idle" | "applying" | "error";
 
 const CartPage = () => {
   const navigate = useNavigate();
-  const { items, setQuantity, removeItem, restoreItem, rehold, clear } = useCart();
-  const { menu } = useMenu();
+  const { status: cartStatus, lines, addLine, editLine, removeLine, refresh } = useCart();
+  const { menu, promotions } = useMenu();
   const now = useServerNow(1000);
 
   // remove + undo
   const [removing, setRemoving] = useState<Set<string>>(new Set());
-  const [undo, setUndo] = useState<{ item: CartItem; index: number } | null>(null);
+  const [undo, setUndo] = useState<CartLine | null>(null);
+  // last problem per line (shortage on qty change, failed re-add)
+  const [lineMessages, setLineMessages] = useState<Record<string, string>>({});
 
-  // coupon
+  // coupon: the code the customer applied; whether it still applies is re-checked live
   const [couponInput, setCouponInput] = useState("");
-  const [coupon, setCoupon] = useState<Coupon | null>(null);
+  const [couponCode, setCouponCode] = useState<string | null>(null);
   const [couponStatus, setCouponStatus] = useState<CouponStatus>("idle");
   const [couponError, setCouponError] = useState<string | null>(null);
 
@@ -407,39 +405,52 @@ const CartPage = () => {
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [priceChange, setPriceChange] = useState<number | null>(null);
+  // One key per pay intent: a double click or a retry can't create a second order.
+  const payKey = useRef<string | null>(null);
 
   // screen-reader announcements for holds (1 minute left, expired)
   const [announcement, setAnnouncement] = useState("");
   const lastTones = useRef(new Map<string, HoldTone>());
 
-  const visible = items.filter((i) => !removing.has(i.id));
-  const active = visible.filter((i) => holdOf(i, now).tone !== "expired");
+  const visible = lines.filter((l) => !removing.has(l.id));
+  const active = visible.filter((l) => holdOf(l, now).tone !== "expired");
   const expiredCount = visible.length - active.length;
 
-  const q = quote(
-    menu ?? NO_MENU,
-    menu ? active : active.map((i) => ({ ...i, selection: undefined })),
-    coupon?.code ?? null,
-    now,
+  /** Unit price (poisha) of a line after item discounts, from the shared engine. */
+  const unitPriceOf = (line: CartLine) =>
+    menu && promotions ? priceUnit(line.options, menu, promotions).unitPrice : 0;
+  /** Name, image and chips of a line, from the menu. */
+  const describe = (line: CartLine): ItemDescription =>
+    menu ? describeItem(line.options, menu) : { name: "", image: null, chips: [] };
+
+  // Live price until checkout (the server locks the real price at payment time).
+  const price =
+    menu && promotions
+      ? priceCart({ lines: active, couponCode }, menu, promotions, now)
+      : null;
+  const totals = price?.totals ?? null;
+  const payable = totals?.payable ?? 0;
+  const shownPayable = Math.round(useAnimatedNumber(payable / 100));
+  const couponDeal = promotions?.cartDiscounts.find(
+    (d): d is CouponDiscount => d.type === "coupon",
   );
-  const shownPayable = Math.round(useAnimatedNumber(q.payable));
-  const activeCouponError = coupon ? q.couponError : null;
+  const activeCouponError = couponCode && price?.coupon && !price.coupon.applied ? price.coupon.reason : null;
 
   useEffect(() => {
     const messages: string[] = [];
-    for (const item of items) {
-      const tone = holdOf(item, now).tone;
-      const prev = lastTones.current.get(item.id);
+    for (const line of lines) {
+      const tone = holdOf(line, now).tone;
+      const prev = lastTones.current.get(line.id);
+      const name = menu ? describeItem(line.options, menu).name : "Item";
       if (prev && prev !== tone) {
-        if (tone === "lastMinute") messages.push(`${item.name}: 1 minute left on hold.`);
-        if (tone === "expired")
-          messages.push(`${item.name}: hold expired, ingredients released.`);
+        if (tone === "lastMinute") messages.push(`${name}: 1 minute left on hold.`);
+        if (tone === "expired") messages.push(`${name}: hold expired, ingredients released.`);
       }
-      lastTones.current.set(item.id, tone);
+      lastTones.current.set(line.id, tone);
     }
     // Announcements are deliberately rare, so a short delay is fine.
     if (messages.length) queueMicrotask(() => setAnnouncement(messages.join(" ")));
-  }, [items, now]);
+  }, [lines, now, menu]);
 
   useEffect(() => {
     if (!undo) return;
@@ -447,74 +458,125 @@ const CartPage = () => {
     return () => clearTimeout(t);
   }, [undo]);
 
-  const remove = (item: CartItem) => {
-    const index = items.findIndex((i) => i.id === item.id);
-    setRemoving((s) => new Set(s).add(item.id));
-    setTimeout(() => {
-      removeItem(item.id);
+  /** Show (or clear) the message on one line. */
+  const setLineMessage = (id: string, message: string | null) =>
+    setLineMessages((prev) => {
+      const next = { ...prev };
+      if (message) next[id] = message;
+      else delete next[id];
+      return next;
+    });
+
+  /** Change a line's quantity: one server swap; a shortage keeps the old qty and says why. */
+  const changeQuantity = async (line: CartLine, qty: number) => {
+    try {
+      await editLine(line.id, { options: line.options, qty });
+      setLineMessage(line.id, null);
+    } catch (error) {
+      setLineMessage(line.id, errorMessage(error));
+    }
+  };
+
+  /** Fade the card out, then remove the line on the server and offer Undo. */
+  const remove = (line: CartLine) => {
+    setRemoving((s) => new Set(s).add(line.id));
+    setTimeout(async () => {
+      try {
+        await removeLine(line.id);
+        setUndo(line);
+      } catch (error) {
+        setLineMessage(line.id, errorMessage(error));
+      }
       setRemoving((s) => {
         const next = new Set(s);
-        next.delete(item.id);
+        next.delete(line.id);
         return next;
       });
-      setUndo({ item, index });
     }, REMOVE_MS);
   };
 
+  /** Undo a remove: reserve the same item again from current stock. */
+  const undoRemove = async (line: CartLine) => {
+    setUndo(null);
+    try {
+      await addLine(newIdempotencyKey(), { options: line.options, qty: line.qty });
+    } catch (error) {
+      setAnnouncement(errorMessage(error));
+    }
+  };
+
+  /** Re-add an expired line: a new reservation from current stock, then drop the expired one. */
+  const reAdd = async (line: CartLine) => {
+    try {
+      await addLine(newIdempotencyKey(), { options: line.options, qty: line.qty });
+      await removeLine(line.id);
+    } catch (error) {
+      setLineMessage(line.id, errorMessage(error));
+    }
+  };
+
+  /** Ask the server whether the code applies to this cart right now. */
   const applyCoupon = async (e: FormEvent) => {
     e.preventDefault();
     const code = couponInput.trim();
     if (!code || couponStatus === "applying") return;
     setCouponStatus("applying");
     setCouponError(null);
-    const res = await validateCoupon(code, q.subtotal);
-    const found = res.ok ? findCoupon(res.code) : undefined;
-    if (found) {
-      setCoupon(found);
-      setCouponInput(found.code);
-      setCouponStatus("idle");
-    } else {
-      setCouponError(res.ok ? "Coupon not found" : res.error);
+    try {
+      const result = await checkCoupon(code);
+      if (result?.applied) {
+        setCouponCode(result.code);
+        setCouponInput(result.code);
+        setCouponStatus("idle");
+      } else {
+        setCouponError(result?.reason ?? "Coupon not found");
+        setCouponStatus("error");
+      }
+    } catch (error) {
+      setCouponError(errorMessage(error));
       setCouponStatus("error");
     }
   };
 
   const removeCoupon = () => {
-    setCoupon(null);
+    setCouponCode(null);
     setCouponInput("");
     setCouponStatus("idle");
     setCouponError(null);
   };
 
+  /** Pay: one order from the active lines. The server locks the price at its own time. */
   const pay = async (expectedPayable: number) => {
     if (paying || active.length === 0) return;
+    payKey.current ??= newIdempotencyKey();
     setPaying(true);
     setPayError(null);
     setPriceChange(null);
-    const res = await placeOrder({
-      items: active.map((i) => ({
-        id: i.id,
-        selection: i.selection,
-        unitPrice: i.unitPrice,
-        quantity: i.quantity,
-        addedAt: i.addedAt,
-      })),
-      coupon: coupon && !activeCouponError ? coupon.code : null,
-      method,
-      expectedPayable,
-    });
-    setPaying(false);
-    if (res.status === "placed") {
-      navigate(`/order/${res.order.orderId}`, { state: { order: res.order } });
-      clear();
-    } else if (res.status === "price_changed") {
-      setPriceChange(res.payable);
-    } else {
-      setPayError(res.error);
+    try {
+      const order = await payForCart(payKey.current, {
+        paymentMethod: method,
+        couponCode: activeCouponError ? null : couponCode,
+        expectedPayable,
+      });
+      payKey.current = null;
+      navigate(`/order/${order.id}`, { state: { order } });
+      void refresh(); // the server emptied the cart
+    } catch (error) {
+      if (error instanceof ApiError && error.body.code === "price_changed") {
+        setPriceChange(Number(error.body.payable));
+      } else {
+        setPayError(errorMessage(error));
+      }
+    } finally {
+      setPaying(false);
     }
   };
 
-  const minsLeft = couponMinutesLeft(FEATURED_COUPON, now);
+  // Fine print: minutes left in the coupon's window, by the server clock in the menu's zone.
+  const minsLeft =
+    couponDeal && menu
+      ? Math.max(0, parseHourMinute(couponDeal.validBefore) - zonedMinutes(now, menu.timeZone))
+      : null;
   const windowText =
     minsLeft === null
       ? ""
@@ -522,16 +584,19 @@ const CartPage = () => {
         ? ` (${Math.floor(minsLeft / 60)} h ${minsLeft % 60} min left)`
         : " (ended for today)";
 
+  const currency = menu?.currency ?? "";
+  const payableText = `${formatWholeBdt(payable)} ${currency}`;
   const payLabel =
     method === "bkash"
-      ? `Pay with bKash · ${q.payable} BDT`
+      ? `Pay with bKash · ${payableText}`
       : method === "cash"
-        ? `Place order · ${q.payable} BDT`
-        : `Pay ${q.payable} BDT`;
-  const payDisabled = active.length === 0 || !menu;
+        ? `Place order · ${payableText}`
+        : `Pay ${payableText}`;
+  const payDisabled = active.length === 0 || !price;
 
   const couponInvalid = couponStatus === "error" || !!activeCouponError;
-  const couponMessageId = couponInvalid ? "coupon-error" : coupon ? "coupon-ok" : undefined;
+  const couponMessageId = couponInvalid ? "coupon-error" : couponCode ? "coupon-ok" : undefined;
+  const coupon = couponCode;
 
   return (
     <main className="min-h-screen bg-[#F7F6F4]">
@@ -543,7 +608,7 @@ const CartPage = () => {
               Cart &amp; checkout
             </h1>
             <p className="m-0 mt-1 max-w-[540px] text-[13px] leading-normal text-[#6B6B6B]">
-              Each item holds its ingredients for 5 minutes (server time). Apply a
+              Each item holds its ingredients for {menu?.reservationMinutes ?? 0} minutes (server time). Apply a
               coupon and pay; the server prices the order at payment.
             </p>
           </div>
@@ -558,7 +623,27 @@ const CartPage = () => {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
           {/* items */}
           <section aria-label="Cart items" className="min-w-0">
-            {items.length === 0 ? (
+            {cartStatus !== "ready" ? (
+              <div className="flex flex-col items-center rounded-[14px] border border-[#E8E6E1] bg-white px-6 py-14 text-center">
+                {cartStatus === "loading" ? (
+                  <p className="m-0 flex items-center gap-2 text-[13px] text-[#6B6B6B]">
+                    <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                    Loading your cart…
+                  </p>
+                ) : (
+                  <p role="alert" className="m-0 text-[13px] text-[#B42318]">
+                    Couldn't load your cart.{" "}
+                    <button
+                      type="button"
+                      onClick={() => void refresh()}
+                      className={`cursor-pointer rounded font-semibold text-[#1F1F1F] underline underline-offset-2 ${FOCUS}`}
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+              </div>
+            ) : lines.length === 0 ? (
               <div className="flex flex-col items-center rounded-[14px] border border-[#E8E6E1] bg-white px-6 py-14 text-center">
                 <span className="mb-4 flex size-14 items-center justify-center rounded-full bg-[#F5F3EF]">
                   <ShoppingCart className="size-6 text-[#3F3F3F]" aria-hidden="true" />
@@ -578,17 +663,20 @@ const CartPage = () => {
               </div>
             ) : (
               <ul className="m-0 list-none p-0">
-                {items.map((item) => (
+                {lines.map((line) => (
                   <ItemCard
-                    key={item.id}
-                    item={item}
-                    unitPrice={unitPriceOf(menu, item)}
+                    key={line.id}
+                    line={line}
+                    description={describe(line)}
+                    unitPrice={unitPriceOf(line)}
+                    maxQuantity={menu?.maxItemQuantity ?? 1}
+                    message={lineMessages[line.id] ?? null}
                     now={now}
-                    removing={removing.has(item.id)}
-                    onQuantity={(n) => setQuantity(item.id, n)}
-                    onEdit={() => navigate(`/?edit=${item.id}`)}
-                    onRemove={() => remove(item)}
-                    onRehold={() => rehold(item.id)}
+                    removing={removing.has(line.id)}
+                    onQuantity={(n) => void changeQuantity(line, n)}
+                    onEdit={() => navigate(`/?edit=${line.id}`)}
+                    onRemove={() => remove(line)}
+                    onRehold={() => void reAdd(line)}
                   />
                 ))}
               </ul>
@@ -668,7 +756,7 @@ const CartPage = () => {
                 ) : coupon ? (
                   <p id="coupon-ok" className="m-0 mt-1.5 flex items-center gap-1.5 text-[12px] text-[#1E7B3C]">
                     <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />
-                    {coupon.code} applied — {couponLabel(coupon)}
+                    {coupon} applied — {couponDeal ? `${couponDeal.percent}% off (max ${formatWholeBdt(couponDeal.cap)})` : ""}
                     <button
                       type="button"
                       onClick={removeCoupon}
@@ -685,13 +773,13 @@ const CartPage = () => {
             <div className="mt-3.5 text-[13px]">
               {active.length > 0 && (
                 <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[#3F3F3F]">
-                  {active.map((i) => (
-                    <li key={i.id} className="flex justify-between gap-3">
+                  {active.map((line) => (
+                    <li key={line.id} className="flex justify-between gap-3">
                       <span className="min-w-0 truncate">
-                        {i.name} × {i.quantity}
+                        {describe(line).name} × {line.qty}
                       </span>
                       <span className="tabular-nums">
-                        {money(unitPriceOf(menu, i) * i.quantity)}
+                        {money(unitPriceOf(line) * line.qty)}
                       </span>
                     </li>
                   ))}
@@ -706,23 +794,23 @@ const CartPage = () => {
               <hr className="my-3 border-0 border-t border-[#EEECE8]" />
               <dl className="m-0 flex flex-col gap-2">
                 <SummaryRow label="Subtotal" strong>
-                  {money(q.subtotal)}
+                  {money(totals?.subtotal ?? 0)}
                 </SummaryRow>
                 <SummaryRow
                   label={
-                    q.discountRules.length
-                      ? `Cart discount (${q.discountRules.join(" + ")})`
+                    totals?.cartDiscount
+                      ? `Cart discount (${totals.cartDiscount.id})`
                       : "Cart discount"
                   }
                 >
-                  {q.discount > 0 ? (
-                    <span className="text-[#1E7B3C]">−{money(q.discount)}</span>
+                  {totals?.cartDiscount ? (
+                    <span className="text-[#1E7B3C]">−{money(totals.cartDiscount.amount)}</span>
                   ) : (
                     <span className="text-[#7A7A7A]">none</span>
                   )}
                 </SummaryRow>
-                <SummaryRow label="Discounted subtotal">{money(q.discounted)}</SummaryRow>
-                <SummaryRow label="VAT 5%">{money(q.vat)}</SummaryRow>
+                <SummaryRow label="Discounted subtotal">{money(totals?.discountedSubtotal ?? 0)}</SummaryRow>
+                <SummaryRow label={`VAT ${promotions?.vatPercent ?? 0}%`}>{money(totals?.vat ?? 0)}</SummaryRow>
               </dl>
             </div>
 
@@ -735,11 +823,11 @@ const CartPage = () => {
                   <span className="text-[30px] font-bold tabular-nums" aria-hidden="true">
                     {shownPayable}
                   </span>
-                  <span className="sr-only">{q.payable}</span>
+                  <span className="sr-only">{formatWholeBdt(payable)}</span>
                   <span className="ml-1 text-[13px] text-white/70">BDT</span>
                 </p>
                 <p className="m-0 mt-1.5 text-[11px] text-white/60 tabular-nums">
-                  {money(q.unrounded)} rounded half-up
+                  {money(totals ? totals.discountedSubtotal + totals.vat : 0)} rounded half-up
                 </p>
               </div>
             </div>
@@ -756,7 +844,7 @@ const CartPage = () => {
             {/* pay */}
             <button
               type="button"
-              onClick={() => pay(q.payable)}
+              onClick={() => void pay(payable)}
               disabled={payDisabled || paying}
               aria-busy={paying || undefined}
               className={`mt-4 flex h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl text-[15px] font-semibold text-white transition duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${FOCUS} ${
@@ -781,8 +869,13 @@ const CartPage = () => {
             )}
 
             <p className="m-0 mt-3 text-[11.5px] leading-[1.55] text-[#7A7A7A]">
-              The price is locked at payment using server time. {FEATURED_COUPON.code} is
-              valid before 11:00 Dhaka{windowText}. Expired items are skipped.
+              The price is locked at payment using server time.{" "}
+              {couponDeal && menu && (
+                <>
+                  {couponDeal.code} is valid before {couponDeal.validBefore} ({menu.timeZone}){windowText}.{" "}
+                </>
+              )}
+              Expired items are skipped.
             </p>
           </aside>
         </div>
@@ -805,10 +898,7 @@ const CartPage = () => {
             <span aria-hidden="true" className="text-white/40">·</span>
             <button
               type="button"
-              onClick={() => {
-                restoreItem(undo.item, undo.index);
-                setUndo(null);
-              }}
+              onClick={() => void undoRemove(undo)}
               className="cursor-pointer rounded px-1.5 py-0.5 font-semibold text-[#F5B38F] hover:underline focus-visible:outline-2 focus-visible:outline-[#F5B38F]"
             >
               Undo

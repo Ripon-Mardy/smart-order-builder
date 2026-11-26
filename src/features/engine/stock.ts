@@ -57,7 +57,7 @@ export const stockCounts = (ingredients: Ingredient[]): IngredientCounts =>
 export const findShortages = (
   needed: IngredientCounts,
   available: IngredientCounts,
-  ingredients: Ingredient[],
+  ingredients: Pick<Ingredient, "id" | "name">[],
 ): Shortage[] =>
   ingredients
     .map((ing) => ({

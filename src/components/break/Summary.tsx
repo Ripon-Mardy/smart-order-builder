@@ -1,24 +1,39 @@
 import { ArrowRight, Clock, ShoppingCart } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import type { HoldTone } from "../../types/cart";
-import { useCart, useCountdown } from "../../features/cart/CartContext";
+import type { Menu } from "../../types/menu";
+import type { Promotions } from "../../types/promotions";
+import { useCart } from "../../features/cart/CartContext";
+import { countdownLabel, msUntil, useServerNow } from "../../features/cart/serverClock";
+import { priceCart } from "../../features/engine/pricing";
+import { formatBdt } from "../../features/engine/money";
 
-const CartSummary = () => {
+const LAST_MINUTE_MS = 60_000;
+
+const CartSummary = ({ menu, promotions }: { menu: Menu | null; promotions: Promotions | null }) => {
   const navigate = useNavigate();
-  const { count, subtotal, currency, holdExpiresAt } = useCart();
-  const countdown = useCountdown(holdExpiresAt);
-  const hasItems = count > 0;
+  const { lines, activeLines, count, holdExpiresAt } = useCart();
+  const now = useServerNow(1000); // re-render every second so the countdown ticks
+  const hasItems = lines.length > 0;
+
+  // Subtotal of the lines that still hold stock, priced by the shared engine at server time.
+  const subtotal =
+    menu && promotions
+      ? priceCart({ lines: activeLines, couponCode: null }, menu, promotions, now).totals.subtotal
+      : 0;
+  const msLeft = holdExpiresAt === null ? 0 : msUntil(holdExpiresAt);
+  const countdown = holdExpiresAt === null ? null : { ms: msLeft, label: countdownLabel(msLeft) };
 
   const tone: HoldTone = !hasItems
     ? "empty"
-    : countdown && countdown.ms === 0
+    : count === 0 || (countdown && countdown.ms === 0)
       ? "expired"
-      : countdown && countdown.ms <= 60_000
+      : countdown && countdown.ms <= LAST_MINUTE_MS
         ? "lastMinute"
         : "normal";
 
   const label = hasItems
-    ? `Cart · ${count} item${count === 1 ? "" : "s"} · ${subtotal.toFixed(2)} ${currency}`
+    ? `Cart · ${count} item${count === 1 ? "" : "s"} · ${formatBdt(subtotal)} ${menu?.currency ?? ""}`
     : "Your cart is empty";
 
   const buttonTone = hasItems
