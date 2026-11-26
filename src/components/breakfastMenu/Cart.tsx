@@ -17,7 +17,10 @@ import type { CartLine } from "../../types/cart";
 import type { Menu, Selection } from "../../types/menu";
 import type { ItemDiscount, Promotions } from "../../types/promotions";
 import { useCart } from "../../features/cart/CartContext";
-import { usePricePreview, type PreviewStatus } from "../../hooks/usePricePreview";
+import {
+  usePricePreview,
+  type PreviewStatus,
+} from "../../hooks/usePricePreview";
 import { formatBdt } from "../../features/engine/money";
 import { groupUnits, freeCheapestUnits } from "../../features/engine/pricing";
 import {
@@ -106,29 +109,40 @@ const Discount = ({ value }: { value: number }) => (
   </span>
 );
 
-/** Short note next to an item discount row, built from the promotion's own config. */
-const discountNote = (d: ItemDiscount, selection: Selection, menu: Menu): string => {
-  const groupName = (id: string) => menu.groups.find((g) => g.id === id)?.name.toLowerCase() ?? id;
+const discountNote = (
+  d: ItemDiscount,
+  selection: Selection,
+  menu: Menu,
+): string => {
+  const groupName = (id: string) =>
+    menu.groups.find((g) => g.id === id)?.name.toLowerCase() ?? id;
   const unitsIn = (id: string) => {
     const group = menu.groups.find((g) => g.id === id);
     return group ? groupUnits(group, selection) : 0;
   };
   if (d.type === "freeCheapest") {
-    const free = Object.values(freeCheapestUnits(d, selection, menu)).reduce((a, b) => a + b, 0);
+    const free = Object.values(freeCheapestUnits(d, selection, menu)).reduce(
+      (a, b) => a + b,
+      0,
+    );
     return `${unitsIn(d.groupId)} ${groupName(d.groupId)}, ${free} free`;
   }
   const met = d.conditions.every((c) => unitsIn(c.groupId) >= c.minUnits);
-  return met ? "met" : d.conditions.map((c) => `${c.minUnits}+ ${groupName(c.groupId)}`).join(" + ");
+  return met
+    ? "met"
+    : d.conditions
+        .map((c) => `${c.minUnits}+ ${groupName(c.groupId)}`)
+        .join(" + ");
 };
 
-/** The preview hook's "idle" shows no pill; the rest map one to one. */
 const pillStatus = (status: PreviewStatus): PricingStatus | null =>
   status === "idle" ? null : status;
 
-/** A message the customer can act on, for a failed add or save. */
 const saveErrorMessage = (error: unknown): string => {
-  if (!(error instanceof ApiError)) return "Couldn't reach the server. Please retry.";
-  if (error.status === 410) return "Your reservation expired. Your changes are kept.";
+  if (!(error instanceof ApiError))
+    return "Couldn't reach the server. Please retry.";
+  if (error.status === 410)
+    return "Your reservation expired. Your changes are kept.";
   return error.message;
 };
 
@@ -140,19 +154,14 @@ type SaveState =
 interface CartProps {
   menu: Menu | null;
   promotions: Promotions | null;
-  /** Human-readable violation messages from the validation engine. */
   issues: string[];
   onClear: () => void;
-  /** False until the user picks at least one option. */
   hasSelection: boolean;
   selection: Selection;
   quantity: number;
   onQuantityChange: (qty: number) => void;
-  /** Stock this build may use (shared with the cart, plus the edited line's own hold). */
   available: IngredientCounts;
-  /** Cart line being edited (opened from the cart's "Edit"), if any. */
   editing: CartLine | null;
-  /** The edited line's hold ran out while editing (D3). */
   editExpired: boolean;
 }
 
@@ -172,22 +181,28 @@ const Cart = ({
   const { addLine, editLine, removeLine, stock } = useCart();
   const navigate = useNavigate();
   const [added, setAdded] = useState(false);
-  // Mobile bottom sheet: show breakdown + footer. Always visible on desktop.
+
   const [expanded, setExpanded] = useState(false);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const currency = menu?.currency ?? "";
   const maxQuantity = menu?.maxItemQuantity ?? 1;
 
-  // Live price from POST /api/price (debounced, stale-safe, retryable).
   const preview = usePricePreview(
-    hasSelection ? { lines: [{ qty: quantity, options: selection }], couponCode: null } : null,
+    hasSelection
+      ? { lines: [{ qty: quantity, options: selection }], couponCode: null }
+      : null,
   );
   const line = preview.price?.lines[0] ?? null;
   const status = pillStatus(preview.status);
 
-  // Shared stock check before sending (the server checks again): "Short: 2 egg".
   const shortages =
-    menu && hasSelection ? findShortages(ingredientsFor(selection, quantity, menu), available, stock) : [];
+    menu && hasSelection
+      ? findShortages(
+          ingredientsFor(selection, quantity, menu),
+          available,
+          stock,
+        )
+      : [];
   const stockMessage = shortages.length > 0 ? formatShortages(shortages) : null;
   const problems = stockMessage ? [...issues, stockMessage] : issues;
   const invalid = problems.length > 0;
@@ -197,8 +212,6 @@ const Cart = ({
   const total = line?.lineTotal ?? 0;
   const base = menu?.basePrice ?? 0;
 
-  // One idempotency key per add intent: repeated clicks on the same configuration
-  // reuse it (one item); any change to the configuration starts a new intent.
   const intentKey = useRef<string | null>(null);
   const configKey = JSON.stringify([selection, quantity]);
   useEffect(() => {
@@ -215,20 +228,18 @@ const Cart = ({
     return () => clearTimeout(t);
   }, [added]);
 
-  /** Add, save an edit, or (after the edit's hold expired) re-reserve as a new item. */
   const handleAdd = async () => {
     if (blocked) return;
     const item = { options: selection, qty: quantity };
     setSave({ kind: "saving" });
     try {
       if (editing && !editExpired) {
-        await editLine(editing.id, item); // one atomic swap on the server
+        await editLine(editing.id, item);
         navigate("/cart");
         return;
       }
       await addLine(keyForThisIntent(), item);
       if (editing) {
-        // D3: the old line expired; the new reservation replaces it.
         await removeLine(editing.id).catch(() => undefined);
         navigate("/cart");
         return;
@@ -238,14 +249,16 @@ const Cart = ({
       setAdded(true);
       onQuantityChange(1);
     } catch (error) {
-      // The configuration stays as it is; the message says what to do next.
       setSave({ kind: "error", message: saveErrorMessage(error) });
     }
   };
 
-  const actionLabel = editing ? (editExpired ? "Add as new item" : "Save changes") : "Add to cart";
+  const actionLabel = editing
+    ? editExpired
+      ? "Add as new item"
+      : "Save changes"
+    : "Add to cart";
 
-  // Below lg the card is a bottom sheet; the breakdown and footer show when expanded.
   const sheetOnly = expanded ? "" : "hidden lg:block";
 
   return (
@@ -270,7 +283,11 @@ const Cart = ({
           ) : invalid ? (
             <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
           ) : (
-            <Check className="size-4 shrink-0" strokeWidth={3} aria-hidden="true" />
+            <Check
+              className="size-4 shrink-0"
+              strokeWidth={3}
+              aria-hidden="true"
+            />
           )}
           {!hasSelection
             ? "Pick your options to see the price"
@@ -318,7 +335,11 @@ const Cart = ({
           </button>
         </div>
         {status && (
-          <StatusPill status={status} requestId={preview.requestId} onRetry={preview.retry} />
+          <StatusPill
+            status={status}
+            requestId={preview.requestId}
+            onRetry={preview.retry}
+          />
         )}
       </div>
 
@@ -326,14 +347,24 @@ const Cart = ({
       <div className={sheetOnly}>
         <dl className="mt-4 mb-0 flex flex-col gap-2.5 text-sm">
           <Row label="Base">{money(base)}</Row>
-          <Row label="Options">{money(line ? line.unitSubtotal - base : 0)}</Row>
+          <Row label="Options">
+            {money(line ? line.unitSubtotal - base : 0)}
+          </Row>
           <Row label="Unit subtotal" strong>
             {money(line?.unitSubtotal ?? 0)}
           </Row>
           {menu &&
             promotions?.itemDiscounts.map((d) => (
-              <Row key={d.id} label={`${d.id} ${d.label}`} note={discountNote(d, selection, menu)}>
-                <Discount value={line?.itemDiscounts.find((a) => a.id === d.id)?.amount ?? 0} />
+              <Row
+                key={d.id}
+                label={`${d.id} ${d.label}`}
+                note={discountNote(d, selection, menu)}
+              >
+                <Discount
+                  value={
+                    line?.itemDiscounts.find((a) => a.id === d.id)?.amount ?? 0
+                  }
+                />
               </Row>
             ))}
         </dl>
@@ -381,7 +412,9 @@ const Cart = ({
             type="button"
             aria-label="Increase quantity"
             disabled={quantity >= maxQuantity}
-            onClick={() => onQuantityChange(Math.min(maxQuantity, quantity + 1))}
+            onClick={() =>
+              onQuantityChange(Math.min(maxQuantity, quantity + 1))
+            }
             className="flex size-11 cursor-pointer items-center justify-center rounded-[10px] border border-[#E5E5E5] bg-white text-[#1F1F1F] transition duration-150 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B5461B] active:scale-95 disabled:cursor-not-allowed disabled:text-stone-300 disabled:active:scale-100"
           >
             <Plus className="size-4" aria-hidden="true" />
@@ -409,14 +442,20 @@ const Cart = ({
         ) : (
           <span className="inline-flex items-center gap-2 tabular-nums">
             {save.kind === "saving" && (
-              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              <LoaderCircle
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
             )}
             {actionLabel} · {money(total)} {currency}
           </span>
         )}
       </button>
       {save.kind === "error" && (
-        <p role="alert" className="m-0 mt-2 flex flex-wrap items-center gap-x-2 text-[13px] text-[#B42318]">
+        <p
+          role="alert"
+          className="m-0 mt-2 flex flex-wrap items-center gap-x-2 text-[13px] text-[#B42318]"
+        >
           {save.message}
           <button
             type="button"

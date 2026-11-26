@@ -12,31 +12,29 @@ import {
   type ToolResult,
 } from "./tools";
 
-/**
- * One question → one answer, via Gemini function calling:
- *   1. send the question + tool declarations; the model picks ONE tool
- *   2. our code runs it on the latest orders (read now, so new checkouts count)
- *   3. send the result back as a functionResponse; the model writes one sentence
- * The raw orders never go to the model. If no tool fits, we answer "not in the
- * data" ourselves and never show what the model wrote (no invented names).
- */
-
 export type AssistantReply =
-  | { kind: "answer"; text: string; call: ToolCall; result: ToolResult; checked: boolean }
+  | {
+      kind: "answer";
+      text: string;
+      call: ToolCall;
+      result: ToolResult;
+      checked: boolean;
+    }
   | { kind: "notInData"; text: string };
 
 export interface AskDeps {
   generate: GenerateContent;
-  /** Fetch the orders at call time (the Orders API). */
+
   loadOrders: () => Promise<StoredOrder[]>;
   menu: Menu;
-  /** Server "now", for resolving "today" in the shop's zone. */
+
   now: number;
-  /** Progress for the typing caption. */
-  onStage?: (stage: { kind: "picking" } | { kind: "running"; tool: string }) => void;
+
+  onStage?: (
+    stage: { kind: "picking" } | { kind: "running"; tool: string },
+  ) => void;
 }
 
-/** Rules for the model: pick a tool, never invent numbers or names, answer in the user's language. */
 const systemInstruction = (menu: Menu, now: number) => ({
   parts: [
     {
@@ -52,18 +50,20 @@ const systemInstruction = (menu: Menu, now: number) => ({
   ],
 });
 
-/** The reply when no tool fits: say what's missing and list what we can answer. Never a guess. */
 export const notInDataReply = (): AssistantReply => ({
   kind: "notInData",
   text: `The orders data doesn't contain that — orders have no customer names, profit or staff details. I can answer: ${CAPABILITIES.join(", ")}.`,
 });
 
 /** First function call in the model's reply, if any. */
-const functionCallIn = (content: GeminiContent): GeminiPart["functionCall"] | undefined =>
+const functionCallIn = (
+  content: GeminiContent,
+): GeminiPart["functionCall"] | undefined =>
   content.parts.find((p) => p.functionCall)?.functionCall;
 
-/** Turn the model's call into a ToolCall with string args, or null if it isn't one of ours. */
-const toToolCall = (raw: NonNullable<GeminiPart["functionCall"]>): ToolCall | null => {
+const toToolCall = (
+  raw: NonNullable<GeminiPart["functionCall"]>,
+): ToolCall | null => {
   if (!isToolName(raw.name)) return null;
   const args: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw.args ?? {})) {
@@ -79,8 +79,10 @@ const textOf = (content: GeminiContent): string =>
     .join("")
     .trim();
 
-/** Ask one question. Throws GeminiError (missing key, invalid key, quota, network) for the UI to show. */
-export async function askAssistant(question: string, deps: AskDeps): Promise<AssistantReply> {
+export async function askAssistant(
+  question: string,
+  deps: AskDeps,
+): Promise<AssistantReply> {
   const tools = [{ functionDeclarations: FUNCTION_DECLARATIONS }];
   const system = systemInstruction(deps.menu, deps.now);
   const userTurn: GeminiContent = { role: "user", parts: [{ text: question }] };
@@ -103,13 +105,17 @@ export async function askAssistant(question: string, deps: AskDeps): Promise<Ass
   const orders = await deps.loadOrders();
   const result = runTool(call, orders, deps.menu);
 
-  // 3. The result goes back as a functionResponse; the model only phrases it.
   const second = await deps.generate({
     systemInstruction: system,
     contents: [
       userTurn,
-      first, // the model's own turn, unchanged (keeps any thought signature)
-      { role: "user", parts: [{ functionResponse: { name: call.name, response: { result } } }] },
+      first,
+      {
+        role: "user",
+        parts: [
+          { functionResponse: { name: call.name, response: { result } } },
+        ],
+      },
     ],
     tools,
     toolConfig: { functionCallingConfig: { mode: "NONE" } },
@@ -117,7 +123,8 @@ export async function askAssistant(question: string, deps: AskDeps): Promise<Ass
   });
 
   const sentence = textOf(second);
-  const trusted = sentence !== "" && usesOnlyKnownNumbers(sentence, result, question);
+  const trusted =
+    sentence !== "" && usesOnlyKnownNumbers(sentence, result, question);
   return {
     kind: "answer",
     text: trusted ? sentence : phraseFromResult(call, result),

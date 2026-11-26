@@ -12,7 +12,7 @@ const NAV_ITEMS = [
   { to: "/assistant", label: "Sales assistant" },
 ] as const;
 
-/** "Server is 90 s ahead of your clock" — the offset the client measured from API responses. */
+// /** "Server is 90 s ahead of your clock"
 const offsetText = (offsetMs: number) => {
   const seconds = Math.round(offsetMs / 1000);
   if (seconds === 0) return "In sync with your clock";
@@ -27,7 +27,8 @@ const TAB_ACTIVE = "bg-orange-50 font-semibold text-orange-700";
 export default function Header() {
   const { menu } = useMenu();
   const timeZone = menu?.timeZone ?? "UTC";
-  const locationLabel = timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
+  const locationLabel =
+    timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
   const { count: cartCount } = useCart();
   const serverTime = useLiveClock(timeZone);
   const offsetLabel = offsetText(serverOffsetMs());

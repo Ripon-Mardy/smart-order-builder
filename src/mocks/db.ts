@@ -13,15 +13,12 @@ import {
   type IngredientCounts,
   type Shortage,
 } from "../features/engine/stock";
-import { priceCart, type CartInput, type CartPrice } from "../features/engine/pricing";
+import {
+  priceCart,
+  type CartInput,
+  type CartPrice,
+} from "../features/engine/pricing";
 import { zonedIso } from "../features/engine/time";
-
-/**
- * The mock server's database: stock, cart lines (reservations), orders and
- * idempotency keys. Every mutating call checks everything first and only
- * then changes state, so a refused or failed call leaves nothing behind.
- * Clock, randomness and storage are injected so tests are deterministic.
- */
 
 export type { CartLine, PaymentMethod, StoredOrder };
 
@@ -34,13 +31,11 @@ export interface SeedOrder {
 }
 
 interface DbState {
-  /** Unsold units per ingredient (sold stock is gone for good). */
   stock: IngredientCounts;
   lines: CartLine[];
   orders: StoredOrder[];
-  /** Add-to-cart idempotency key → the line it created. */
+
   addKeys: Record<string, CartLine>;
-  /** Pay idempotency key → the order it created. */
   payKeys: Record<string, StoredOrder>;
   nextLineNumber: number;
 }
@@ -57,20 +52,25 @@ export interface DbDeps {
   seedOrders: SeedOrder[];
   storage: KeyValueStorage;
   storageKey: string;
-  /** Server time in ms. */
   now: () => number;
-  /** Returns true when a reservation should fail (simulated outage). Called before any mutation. */
+
   shouldFailReservation: () => boolean;
 }
 
-/** Result of a db call: an HTTP status and a JSON body. */
 export interface DbResult {
   status: number;
   body: Record<string, unknown>;
 }
 
-const ok = (body: Record<string, unknown>, status = 200): DbResult => ({ status, body });
-const fail = (status: number, error: string, extra: Record<string, unknown> = {}): DbResult => ({
+const ok = (body: Record<string, unknown>, status = 200): DbResult => ({
+  status,
+  body,
+});
+const fail = (
+  status: number,
+  error: string,
+  extra: Record<string, unknown> = {},
+): DbResult => ({
   status,
   body: { error, ...extra },
 });
@@ -81,14 +81,19 @@ export const createDb = (deps: DbDeps) => {
 
   /* ---------------- persistence ---------------- */
 
-  /** Price a seed order with our engine at its own createdAt, with its coupon. */
   const priceSeedOrder = (seed: SeedOrder): StoredOrder => {
     const cart: CartInput = { lines: seed.lines, couponCode: seed.couponCode };
     const price = priceCart(cart, menu, promotions, Date.parse(seed.createdAt));
-    return toStoredOrder(seed.id, seed.createdAt, "seed", seed.paymentMethod as PaymentMethod, price, menu.currency);
+    return toStoredOrder(
+      seed.id,
+      seed.createdAt,
+      "seed",
+      seed.paymentMethod as PaymentMethod,
+      price,
+      menu.currency,
+    );
   };
 
-  /** Fresh state on first start: full stock, empty cart, priced seed orders. */
   const initialState = (): DbState => ({
     stock: stockCounts(inventory),
     lines: [],
@@ -98,7 +103,6 @@ export const createDb = (deps: DbDeps) => {
     nextLineNumber: 1,
   });
 
-  /** Load the saved db, or start fresh if there is none (or it can't be read). */
   const load = (): DbState => {
     const raw = deps.storage.getItem(deps.storageKey);
     if (!raw) return initialState();
@@ -111,12 +115,11 @@ export const createDb = (deps: DbDeps) => {
 
   let state = load();
 
-  /** Write the whole state after every mutation, so a refresh loses nothing. */
-  const save = () => deps.storage.setItem(deps.storageKey, JSON.stringify(state));
+  const save = () =>
+    deps.storage.setItem(deps.storageKey, JSON.stringify(state));
 
   /* ---------------- stock & expiry ---------------- */
 
-  /** Expire lines whose hold has run out. Their stock is released exactly once: on this status change. */
   const expireDue = () => {
     const now = deps.now();
     let changed = false;
@@ -130,36 +133,39 @@ export const createDb = (deps: DbDeps) => {
     if (changed) save();
   };
 
-  /** Stock held by active lines, optionally ignoring one line (its own allocation while editing). */
   const heldCounts = (exceptLineId?: string): IngredientCounts =>
     state.lines
       .filter((l) => l.status === "active" && l.id !== exceptLineId)
       .reduce<IngredientCounts>((sum, l) => addCounts(sum, l.allocation), {});
 
-  /** Unsold stock minus what other lines hold — what a new or edited line may use. */
   const availableCounts = (exceptLineId?: string): IngredientCounts =>
     subtractCounts(state.stock, heldCounts(exceptLineId));
 
-  /** Per-ingredient availability for the UI. */
   const stockView = () => {
     const available = availableCounts();
-    return inventory.map((i) => ({ id: i.id, name: i.name, available: available[i.id] ?? 0 }));
+    return inventory.map((i) => ({
+      id: i.id,
+      name: i.name,
+      available: available[i.id] ?? 0,
+    }));
   };
 
   /* ---------------- checks (no mutation) ---------------- */
 
-  /** Problems with an item before any stock is touched: rules and quantity range. */
   const configProblem = (options: Selection, qty: number): DbResult | null => {
     const violations = validate(options, menu.groups, menu.rules);
-    if (violations.length > 0) return fail(422, "Invalid configuration", { violations });
+    if (violations.length > 0)
+      return fail(422, "Invalid configuration", { violations });
     if (!Number.isInteger(qty) || qty < 1 || qty > menu.maxItemQuantity) {
       return fail(422, `Quantity must be 1–${menu.maxItemQuantity}`);
     }
     return null;
   };
 
-  /** 409 with every short ingredient, or null when it fits. */
-  const stockProblem = (needed: IngredientCounts, available: IngredientCounts): DbResult | null => {
+  const stockProblem = (
+    needed: IngredientCounts,
+    available: IngredientCounts,
+  ): DbResult | null => {
     const shortages: Shortage[] = findShortages(needed, available, inventory);
     return shortages.length > 0
       ? fail(409, formatShortages(shortages), { shortages, stock: stockView() })
@@ -168,7 +174,6 @@ export const createDb = (deps: DbDeps) => {
 
   /* ---------------- cart ---------------- */
 
-  /** Reserve a new line. Same idempotency key → the same line, no second reservation. */
   const addLine = (key: string, options: Selection, qty: number): DbResult => {
     expireDue();
     const existing = state.addKeys[key];
@@ -176,8 +181,9 @@ export const createDb = (deps: DbDeps) => {
 
     const problem = configProblem(options, qty);
     if (problem) return problem;
-    // Simulated outage happens here, before any mutation: no phantom reservation.
-    if (deps.shouldFailReservation()) return fail(503, "Reservation failed. Please retry.");
+
+    if (deps.shouldFailReservation())
+      return fail(503, "Reservation failed. Please retry.");
     const needed = ingredientsFor(options, qty, menu);
     const short = stockProblem(needed, availableCounts());
     if (short) return short;
@@ -202,31 +208,39 @@ export const createDb = (deps: DbDeps) => {
     return ok({ line, stock: stockView() }, 201);
   };
 
-  /** Swap a line's allocation for a new one in one step (net difference). Refused if expired. */
-  const updateLine = (id: string, options: Selection, qty: number): DbResult => {
+  const updateLine = (
+    id: string,
+    options: Selection,
+    qty: number,
+  ): DbResult => {
     expireDue();
     const line = state.lines.find((l) => l.id === id);
     if (!line) return fail(404, "Item not found");
-    if (line.status === "expired") return fail(410, "Your reservation expired.");
+    if (line.status === "expired")
+      return fail(410, "Your reservation expired.");
 
     const problem = configProblem(options, qty);
     if (problem) return problem;
-    if (deps.shouldFailReservation()) return fail(503, "Reservation failed. Please retry.");
+    if (deps.shouldFailReservation())
+      return fail(503, "Reservation failed. Please retry.");
     const needed = ingredientsFor(options, qty, menu);
     // The line's own allocation counts as available to itself.
     const short = stockProblem(needed, availableCounts(id));
     if (short) return short;
 
     const updated: CartLine = { ...line, options, qty, allocation: needed };
-    state = { ...state, lines: state.lines.map((l) => (l.id === id ? updated : l)) };
+    state = {
+      ...state,
+      lines: state.lines.map((l) => (l.id === id ? updated : l)),
+    };
     save();
     return ok({ line: updated, stock: stockView() });
   };
 
-  /** Remove a line; an active line's stock goes back by no longer being held. */
   const removeLine = (id: string): DbResult => {
     expireDue();
-    if (!state.lines.some((l) => l.id === id)) return fail(404, "Item not found");
+    if (!state.lines.some((l) => l.id === id))
+      return fail(404, "Item not found");
     state = { ...state, lines: state.lines.filter((l) => l.id !== id) };
     save();
     return ok({ removed: id, stock: stockView() });
@@ -244,29 +258,30 @@ export const createDb = (deps: DbDeps) => {
 
   /* ---------------- price & coupon ---------------- */
 
-  /** Price any cart at server time (used by the price preview). */
-  const price = (cart: CartInput): DbResult => ok({ price: priceCart(cart, menu, promotions, deps.now()) });
+  const price = (cart: CartInput): DbResult =>
+    ok({ price: priceCart(cart, menu, promotions, deps.now()) });
 
-  /** Coupon status against the active cart at server time. */
   const checkCoupon = (code: string): DbResult => {
     expireDue();
     const active = state.lines.filter((l) => l.status === "active");
-    const result = priceCart({ lines: active, couponCode: code }, menu, promotions, deps.now());
+    const result = priceCart(
+      { lines: active, couponCode: code },
+      menu,
+      promotions,
+      deps.now(),
+    );
     return ok({ coupon: result.coupon });
   };
 
   /* ---------------- checkout & orders ---------------- */
 
-  /** Next order id after the highest existing one. */
   const nextOrderId = (): string => {
-    const numbers = state.orders.map((o) => Number(o.id.replace(/\D/g, "")) || 0);
+    const numbers = state.orders.map(
+      (o) => Number(o.id.replace(/\D/g, "")) || 0,
+    );
     return `ORD-${Math.max(1000, ...numbers) + 1}`;
   };
 
-  /**
-   * Turn every active line into one order, atomically. Reserved stock becomes
-   * sold stock, expired lines are dropped, the cart empties. Same key → same order.
-   */
   const checkout = (
     key: string,
     paymentMethod: PaymentMethod,
@@ -278,17 +293,39 @@ export const createDb = (deps: DbDeps) => {
     if (previous) return ok({ order: previous });
 
     const active = state.lines.filter((l) => l.status === "active");
-    if (active.length === 0) return fail(422, "Nothing to pay for: every item expired or the cart is empty.");
+    if (active.length === 0)
+      return fail(
+        422,
+        "Nothing to pay for: every item expired or the cart is empty.",
+      );
     const now = deps.now();
-    const price = priceCart({ lines: active, couponCode }, menu, promotions, now);
-    // Price is locked here, at server time. If the customer saw another price, ask first.
+    const price = priceCart(
+      { lines: active, couponCode },
+      menu,
+      promotions,
+      now,
+    );
+
     if (expectedPayable !== null && expectedPayable !== price.totals.payable) {
-      return fail(409, "Price changed", { code: "price_changed", payable: price.totals.payable });
+      return fail(409, "Price changed", {
+        code: "price_changed",
+        payable: price.totals.payable,
+      });
     }
 
     const createdAt = zonedIso(now, menu.timeZone);
-    const order = toStoredOrder(nextOrderId(), createdAt, "checkout", paymentMethod, price, menu.currency);
-    const sold = active.reduce<IngredientCounts>((sum, l) => addCounts(sum, l.allocation), {});
+    const order = toStoredOrder(
+      nextOrderId(),
+      createdAt,
+      "checkout",
+      paymentMethod,
+      price,
+      menu.currency,
+    );
+    const sold = active.reduce<IngredientCounts>(
+      (sum, l) => addCounts(sum, l.allocation),
+      {},
+    );
     state = {
       ...state,
       stock: subtractCounts(state.stock, sold),

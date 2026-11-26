@@ -16,7 +16,11 @@ import { zonedDate } from "../features/engine/time";
 import { serverNow, useServerNow } from "../features/cart/serverClock";
 import { askAssistant } from "../features/assistant/ask";
 import { appGemini, GeminiError } from "../features/assistant/gemini";
-import { callLabel, type ToolCall, type ToolResult } from "../features/assistant/tools";
+import {
+  callLabel,
+  type ToolCall,
+  type ToolResult,
+} from "../features/assistant/tools";
 import { getOrders } from "../service/orders.service";
 import { useMenu } from "../hooks/useMenu";
 import { FOCUS, JsonCode } from "../components/orders/OrderDetail";
@@ -32,35 +36,74 @@ type Message =
       text: string;
       call: ToolCall;
       result: ToolResult;
-      /** False when the model's sentence had an unknown number and a fixed sentence replaced it. */
       checked: boolean;
     }
   | { id: number; role: "assistant"; kind: "notInData"; text: string }
-  | { id: number; role: "assistant"; kind: "error"; question: string; message: string };
+  | {
+      id: number;
+      role: "assistant";
+      kind: "error";
+      question: string;
+      message: string;
+    };
 
-/** Omit that keeps the union's variants apart. */
-type NewMessage = Message extends infer M ? (M extends Message ? Omit<M, "id"> : never) : never;
+type NewMessage = Message extends infer M
+  ? M extends Message
+    ? Omit<M, "id">
+    : never
+  : never;
 
-type Pending = { question: string; stage: "routing" } | { question: string; stage: "running"; tool: string };
+type Pending =
+  | { question: string; stage: "routing" }
+  | { question: string; stage: "running"; tool: string };
 
-type DataStatus = { state: "loading" } | { state: "live"; count: number } | { state: "offline" };
+type DataStatus =
+  | { state: "loading" }
+  | { state: "live"; count: number }
+  | { state: "offline" };
 
 const POLL_MS = 15_000;
 
-/** The sidebar questions; the coupon and date come from data (promotions, server "today"). */
 const questionsFor = (today: string, couponCode: string) => [
-  { title: "How many orders?", tool: "countOrders", question: "How many orders are there?" },
-  { title: "Total revenue", tool: "totalRevenue", question: "What is the total revenue?" },
-  { title: "Best-selling option", tool: "bestSellingOption", question: "What is the best-selling option?" },
-  { title: "Revenue by payment method", tool: "revenueByPaymentMethod", question: "What is the revenue by payment method?" },
-  { title: "Average order value", tool: "averageOrderValue", question: "What is the average order value?" },
-  { title: "Orders that got the coupon", tool: "couponUsage", question: `How many orders got the ${couponCode} coupon applied?` },
-  { title: `Orders on ${today}`, tool: "ordersOnDate(date)", question: `How many orders were there on ${today}?` },
+  {
+    title: "How many orders?",
+    tool: "countOrders",
+    question: "How many orders are there?",
+  },
+  {
+    title: "Total revenue",
+    tool: "totalRevenue",
+    question: "What is the total revenue?",
+  },
+  {
+    title: "Best-selling option",
+    tool: "bestSellingOption",
+    question: "What is the best-selling option?",
+  },
+  {
+    title: "Revenue by payment method",
+    tool: "revenueByPaymentMethod",
+    question: "What is the revenue by payment method?",
+  },
+  {
+    title: "Average order value",
+    tool: "averageOrderValue",
+    question: "What is the average order value?",
+  },
+  {
+    title: "Orders that got the coupon",
+    tool: "couponUsage",
+    question: `How many orders got the ${couponCode} coupon applied?`,
+  },
+  {
+    title: `Orders on ${today}`,
+    tool: "ordersOnDate(date)",
+    question: `How many orders were there on ${today}?`,
+  },
 ];
 
 /* ---------------- small pieces ---------------- */
 
-/** Renders **bold** spans (key numbers) with tabular figures. */
 const RichText = ({ text }: { text: string }) => (
   <>
     {text.split(/\*\*(.+?)\*\*/g).map((part, i) =>
@@ -85,18 +128,25 @@ const StatusPill = ({ status }: { status: DataStatus }) => {
   return (
     <span
       aria-live="polite"
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-[3px] text-[11px] font-semibold whitespace-nowrap ${tone}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.75 text-[11px] font-semibold whitespace-nowrap ${tone}`}
     >
       {status.state === "live" ? (
         <>
-          <span className="live-pulse size-1.5 rounded-full bg-[#1E7B3C]" aria-hidden="true" />
+          <span
+            className="live-pulse size-1.5 rounded-full bg-[#1E7B3C]"
+            aria-hidden="true"
+          />
           <span>
-            Reading <span className="tabular-nums">{status.count}</span> orders · live
+            Reading <span className="tabular-nums">{status.count}</span> orders
+            · live
           </span>
         </>
       ) : status.state === "offline" ? (
         <>
-          <span className="size-1.5 rounded-full bg-[#B42318]" aria-hidden="true" />
+          <span
+            className="size-1.5 rounded-full bg-[#B42318]"
+            aria-hidden="true"
+          />
           Data unavailable
         </>
       ) : (
@@ -109,7 +159,13 @@ const StatusPill = ({ status }: { status: DataStatus }) => {
   );
 };
 
-const AssistantShell = ({ children, accent }: { children: ReactNode; accent?: "amber" }) => (
+const AssistantShell = ({
+  children,
+  accent,
+}: {
+  children: ReactNode;
+  accent?: "amber";
+}) => (
   <div className="flex justify-start">
     <div
       className={`max-w-[80%] rounded-[14px_14px_14px_4px] border border-[#E8E6E1] bg-white px-3.5 py-3 text-[13.5px] leading-normal text-[#1F1F1F] ${
@@ -121,7 +177,15 @@ const AssistantShell = ({ children, accent }: { children: ReactNode; accent?: "a
   </div>
 );
 
-const ToolRow = ({ call, result, checked }: { call: ToolCall; result: ToolResult; checked: boolean }) => {
+const ToolRow = ({
+  call,
+  result,
+  checked,
+}: {
+  call: ToolCall;
+  result: ToolResult;
+  checked: boolean;
+}) => {
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-2">
@@ -148,18 +212,28 @@ const ToolRow = ({ call, result, checked }: { call: ToolCall; result: ToolResult
       </div>
       {open && (
         <div className="mt-2">
-          <JsonCode json={JSON.stringify(result, null, 2)} label={`Result of ${call.name}`} maxHeight={180} />
+          <JsonCode
+            json={JSON.stringify(result, null, 2)}
+            label={`Result of ${call.name}`}
+            maxHeight={180}
+          />
         </div>
       )}
     </div>
   );
 };
 
-const MessageView = ({ m, onRetry }: { m: Message; onRetry: (q: string) => void }) => {
+const MessageView = ({
+  m,
+  onRetry,
+}: {
+  m: Message;
+  onRetry: (q: string) => void;
+}) => {
   if (m.role === "user")
     return (
       <div className="flex justify-end">
-        <p className="m-0 max-w-[75%] rounded-[14px_14px_4px_14px] bg-[#24201D] px-3.5 py-2.5 text-[13.5px] leading-normal break-words whitespace-pre-wrap text-white">
+        <p className="m-0 max-w-[75%] rounded-[14px_14px_4px_14px] bg-[#24201D] px-3.5 py-2.5 text-[13.5px] leading-normal wrap-break-word whitespace-pre-wrap text-white">
           {m.text}
         </p>
       </div>
@@ -183,13 +257,18 @@ const MessageView = ({ m, onRetry }: { m: Message; onRetry: (q: string) => void 
     <AssistantShell accent={m.kind === "notInData" ? "amber" : undefined}>
       <p className="m-0 flex gap-2">
         {m.kind === "notInData" && (
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[#9A5B12]" aria-label="Not in the data" />
+          <TriangleAlert
+            className="mt-0.5 size-4 shrink-0 text-[#9A5B12]"
+            aria-label="Not in the data"
+          />
         )}
         <span>
           <RichText text={m.text} />
         </span>
       </p>
-      {m.kind === "answer" && <ToolRow call={m.call} result={m.result} checked={m.checked} />}
+      {m.kind === "answer" && (
+        <ToolRow call={m.call} result={m.result} checked={m.checked} />
+      )}
     </AssistantShell>
   );
 };
@@ -211,7 +290,8 @@ const TypingBubble = ({ pending }: { pending: Pending }) => (
           "Picking a tool…"
         ) : (
           <>
-            Running <span className="font-mono text-[11.5px]">{pending.tool}</span>…
+            Running{" "}
+            <span className="font-mono text-[11.5px]">{pending.tool}</span>…
           </>
         )}
       </span>
@@ -219,7 +299,6 @@ const TypingBubble = ({ pending }: { pending: Pending }) => (
   </AssistantShell>
 );
 
-/** True below 480px, where the full placeholder would wrap. */
 const useNarrow = () =>
   useSyncExternalStore(
     (cb) => {
@@ -237,7 +316,9 @@ const SalesAssistantPage = () => {
   const now = useServerNow(60_000);
   const today = menu ? zonedDate(now, menu.timeZone) : "";
   const couponCode =
-    promotions?.cartDiscounts.find((d): d is CouponDiscount => d.type === "coupon")?.code ?? "coupon";
+    promotions?.cartDiscounts.find(
+      (d): d is CouponDiscount => d.type === "coupon",
+    )?.code ?? "coupon";
   const questions = questionsFor(today, couponCode);
 
   const [status, setStatus] = useState<DataStatus>({ state: "loading" });
@@ -259,7 +340,6 @@ const SalesAssistantPage = () => {
     }
   }, []);
 
-  // Live order count: poll, and refresh when the tab regains focus.
   useEffect(() => {
     const refresh = () => void loadOrders().catch(() => {});
     refresh();
@@ -283,14 +363,23 @@ const SalesAssistantPage = () => {
   const ask = async (raw: string, { retry = false } = {}) => {
     const question = raw.trim();
     if (!question || pending) return;
-    if (retry) setMessages((prev) => prev.filter((m) => !(m.role === "assistant" && m.kind === "error" && m.question === question)));
+    if (retry)
+      setMessages((prev) =>
+        prev.filter(
+          (m) =>
+            !(
+              m.role === "assistant" &&
+              m.kind === "error" &&
+              m.question === question
+            ),
+        ),
+      );
     else push({ role: "user", text: question });
     setDraft("");
     setPending({ question, stage: "routing" });
 
     try {
       if (!menu) throw new Error("Menu not loaded yet");
-      // Gemini picks a tool; our code runs it on orders read now; Gemini phrases the result.
       const reply = await askAssistant(question, {
         generate: appGemini(),
         loadOrders,
@@ -305,9 +394,10 @@ const SalesAssistantPage = () => {
       });
       push({ role: "assistant", ...reply });
     } catch (error) {
-      // Missing key, invalid key, quota and network errors each have their own message.
       const message =
-        error instanceof GeminiError ? error.message : "Something went wrong. Try again.";
+        error instanceof GeminiError
+          ? error.message
+          : "Something went wrong. Try again.";
       push({ role: "assistant", kind: "error", question, message });
     } finally {
       setPending(null);
@@ -321,14 +411,12 @@ const SalesAssistantPage = () => {
   };
 
   const onInputKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter sends; Shift+Enter is a newline; never send mid-IME composition (Bangla input).
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void ask(draft);
     }
   };
 
-  // Grow the input with its content, up to ~5 lines.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -343,19 +431,23 @@ const SalesAssistantPage = () => {
 
   return (
     <main className="font-bn-fallback min-h-screen bg-[#F7F6F4]">
-      <div className="mx-auto grid max-w-[1100px] grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_216px] lg:items-start">
+      <div className="mx-auto grid max-w-275 grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_216px] lg:items-start">
         {/* chat */}
         <section
           aria-labelledby="assistant-title"
-          className="flex h-[calc(100dvh-150px)] min-h-[520px] flex-col overflow-hidden rounded-[14px] border border-[#E8E6E1] bg-white lg:h-[calc(100dvh-120px)]"
+          className="flex h-[calc(100dvh-150px)] min-h-130 flex-col overflow-hidden rounded-[14px] border border-[#E8E6E1] bg-white lg:h-[calc(100dvh-120px)]"
         >
           <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEECE8] px-4 py-3.5">
             <div className="min-w-0">
-              <h1 id="assistant-title" className="m-0 text-[15px] font-bold text-[#1F1F1F]">
+              <h1
+                id="assistant-title"
+                className="m-0 text-[15px] font-bold text-[#1F1F1F]"
+              >
                 Sales assistant
               </h1>
               <p className="m-0 mt-0.5 text-[12px] text-[#6B6B6B]">
-                Numbers come from our code. Gemini only picks the tool and writes the sentence.
+                Numbers come from our code. Gemini only picks the tool and
+                writes the sentence.
               </p>
             </div>
             <StatusPill status={status} />
@@ -370,16 +462,23 @@ const SalesAssistantPage = () => {
           >
             {messages.length === 0 && !pending && (
               <div className="mx-auto mt-10 max-w-sm text-center">
-                <h2 className="m-0 text-[15px] font-semibold text-[#1F1F1F]">Ask about your sales</h2>
+                <h2 className="m-0 text-[15px] font-semibold text-[#1F1F1F]">
+                  Ask about your sales
+                </h2>
                 <p className="m-0 mt-1.5 text-[12.5px] leading-normal text-[#6B6B6B]">
                   Orders, revenue, best sellers, payment methods or coupon use.
                   <br />
-                  English or বাংলা. Pick a question on the right or type your own.
+                  English or বাংলা. Pick a question on the right or type your
+                  own.
                 </p>
               </div>
             )}
             {messages.map((m) => (
-              <MessageView key={m.id} m={m} onRetry={(q) => void ask(q, { retry: true })} />
+              <MessageView
+                key={m.id}
+                m={m}
+                onRetry={(q) => void ask(q, { retry: true })}
+              />
             ))}
             {pending && <TypingBubble pending={pending} />}
           </div>
@@ -404,7 +503,10 @@ const SalesAssistantPage = () => {
             ))}
           </div>
 
-          <form onSubmit={submit} className="flex items-end gap-2 bg-white p-3 lg:border-t lg:border-[#EEECE8]">
+          <form
+            onSubmit={submit}
+            className="flex items-end gap-2 bg-white p-3 lg:border-t lg:border-[#EEECE8]"
+          >
             <label htmlFor="assistant-input" className="sr-only">
               Ask a sales question
             </label>
@@ -416,14 +518,18 @@ const SalesAssistantPage = () => {
               disabled={busy}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onInputKey}
-              placeholder={narrow ? "Ask about sales…" : "Ask about sales… e.g. revenue on 21 Nov"}
-              className="min-h-[42px] min-w-0 flex-1 resize-none rounded-[10px] border border-[#E0DED9] bg-white px-3 py-[10px] text-[13.5px] leading-[1.4] text-[#1F1F1F] placeholder:text-[#A3A19C] focus:border-[#B5461B] focus:ring-2 focus:ring-[#B5461B]/15 focus:outline-none disabled:bg-[#FAF9F7]"
+              placeholder={
+                narrow
+                  ? "Ask about sales…"
+                  : "Ask about sales… e.g. revenue on 21 Nov"
+              }
+              className="min-h-10.5 min-w-0 flex-1 resize-none rounded-[10px] border border-[#E0DED9] bg-white px-3 py-2.5 text-[13.5px] leading-[1.4] text-[#1F1F1F] placeholder:text-[#A3A19C] focus:border-[#B5461B] focus:ring-2 focus:ring-[#B5461B]/15 focus:outline-none disabled:bg-[#FAF9F7]"
             />
             <button
               type="submit"
               disabled={!canSend}
               aria-label={busy ? "Sending" : "Send"}
-              className={`inline-flex h-[42px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] px-[18px] text-[13px] font-semibold transition-colors disabled:cursor-not-allowed ${FOCUS} ${
+              className={`inline-flex h-10.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] px-4.5 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed ${FOCUS} ${
                 busy
                   ? "bg-[#B5461B] text-white"
                   : canSend
@@ -432,7 +538,10 @@ const SalesAssistantPage = () => {
               }`}
             >
               {busy ? (
-                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                <LoaderCircle
+                  className="size-4 animate-spin"
+                  aria-hidden="true"
+                />
               ) : (
                 <>
                   <ArrowRight className="size-4" aria-hidden="true" />
@@ -449,7 +558,10 @@ const SalesAssistantPage = () => {
             aria-labelledby="can-answer"
             className="hidden rounded-[14px] border border-[#E8E6E1] bg-white p-3 lg:block"
           >
-            <h2 id="can-answer" className="m-0 mb-2.5 text-[13.5px] font-bold text-[#1F1F1F]">
+            <h2
+              id="can-answer"
+              className="m-0 mb-2.5 text-[13.5px] font-bold text-[#1F1F1F]"
+            >
               What I can answer
             </h2>
             <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -462,24 +574,28 @@ const SalesAssistantPage = () => {
                       aria-label={q.question}
                       disabled={busy && !active}
                       onClick={() => void ask(q.question)}
-                      className={`group flex w-full cursor-pointer items-start gap-2 rounded-[10px] border px-2.5 py-[9px] text-left transition-colors disabled:cursor-not-allowed ${FOCUS} ${
+                      className={`group flex w-full cursor-pointer items-start gap-2 rounded-[10px] border px-2.5 py-2.25 text-left transition-colors disabled:cursor-not-allowed ${FOCUS} ${
                         active
                           ? "border-[#B5461B] bg-[#FFF5F0]"
                           : "border-[#E5E3DE] bg-white hover:border-[#B5461B]/50 hover:bg-[#FFF9F6] disabled:hover:border-[#E5E3DE] disabled:hover:bg-white"
                       }`}
                     >
-                      <span className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[#F0EFEC] text-[10px] font-semibold text-[#6B6B6B] tabular-nums">
+                      <span className="mt-px flex size-4.5 shrink-0 items-center justify-center rounded-full bg-[#F0EFEC] text-[10px] font-semibold text-[#6B6B6B] tabular-nums">
                         {i + 1}
                       </span>
                       <span className="min-w-0">
                         <span
                           className={`block text-[12.5px] leading-snug font-semibold ${
-                            active ? "text-[#B5461B]" : "text-[#1F1F1F] group-enabled:group-hover:text-[#B5461B]"
+                            active
+                              ? "text-[#B5461B]"
+                              : "text-[#1F1F1F] group-enabled:group-hover:text-[#B5461B]"
                           }`}
                         >
                           {q.title}
                         </span>
-                        <span className="mt-0.5 block truncate font-mono text-[10px] text-[#8A8A8A]">{q.tool}</span>
+                        <span className="mt-0.5 block truncate font-mono text-[10px] text-[#8A8A8A]">
+                          {q.tool}
+                        </span>
                       </span>
                     </button>
                   </li>
@@ -492,13 +608,16 @@ const SalesAssistantPage = () => {
             aria-labelledby="not-in-data"
             className="rounded-[14px] border border-[#F0DDA8] bg-[#FFF8E6] px-3.5 py-3 text-[#9A5B12]"
           >
-            <h2 id="not-in-data" className="m-0 flex items-center gap-1.5 text-[12.5px] font-bold">
+            <h2
+              id="not-in-data"
+              className="m-0 flex items-center gap-1.5 text-[12.5px] font-bold"
+            >
               <TriangleAlert className="size-3.5" aria-hidden="true" />
               Not in the data
             </h2>
             <p className="m-0 mt-1 text-[12px] leading-normal">
-              Customers, names, profit and staff are not stored in orders, so the assistant says so
-              instead of guessing.
+              Customers, names, profit and staff are not stored in orders, so
+              the assistant says so instead of guessing.
             </p>
           </section>
         </aside>

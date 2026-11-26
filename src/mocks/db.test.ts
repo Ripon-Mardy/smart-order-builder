@@ -1,16 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { availableOf, makeTestDb, manualClock, memoryStorage } from "./testing/testDb";
-import { createDb, type CartLine, type SeedOrder, type StoredOrder } from "./db";
-import { itemA, itemB, itemBMoreFried, itemBMoreOmelette, itemC } from "./data/acceptanceItems";
+import {
+  availableOf,
+  makeTestDb,
+  manualClock,
+  memoryStorage,
+} from "./testing/testDb";
+import {
+  createDb,
+  type CartLine,
+  type SeedOrder,
+  type StoredOrder,
+} from "./db";
+import {
+  itemA,
+  itemB,
+  itemBMoreFried,
+  itemBMoreOmelette,
+  itemC,
+} from "./data/acceptanceItems";
 import { priceUnit } from "../features/engine/pricing";
 import { menu } from "./data/menu";
 import { promotions } from "./data/promotions";
 import { inventory } from "./data/inventory";
 import seed from "./data/orders.seed.json";
 
-const lineOf = (result: { body: Record<string, unknown> }) => result.body.line as CartLine;
+const lineOf = (result: { body: Record<string, unknown> }) =>
+  result.body.line as CartLine;
 
-/** The TC-06 cart: B×1 + C×2. */
 const fillCart = (db: ReturnType<typeof makeTestDb>["db"]) => {
   const b = lineOf(db.addLine("key-b", itemB, 1));
   const c = lineOf(db.addLine("key-c", itemC, 2));
@@ -44,7 +60,9 @@ describe("stock & reservations", () => {
     const { b } = fillCart(db);
     const result = db.updateLine(b.id, itemBMoreFried, 1);
     expect(result.status).toBe(200);
-    expect(priceUnit(lineOf(result).options, menu, promotions).unitPrice).toBe(64350);
+    expect(priceUnit(lineOf(result).options, menu, promotions).unitPrice).toBe(
+      64350,
+    );
     expect(availableOf(db, "egg")).toBe(1);
   });
 
@@ -58,7 +76,9 @@ describe("stock & reservations", () => {
 
   it("refuses an invalid configuration or quantity before touching stock", () => {
     const { db } = makeTestDb();
-    expect(db.addLine("k1", { toast: 1, scrambled: 3, tofu: 1 }, 1).status).toBe(422);
+    expect(
+      db.addLine("k1", { toast: 1, scrambled: 3, tofu: 1 }, 1).status,
+    ).toBe(422);
     expect(db.addLine("k2", itemA, menu.maxItemQuantity + 1).status).toBe(422);
     expect(availableOf(db, "egg")).toBe(10);
   });
@@ -117,7 +137,9 @@ describe("checkout & orders", () => {
     const second = db.checkout("pay-key", "card", null, null);
     expect(first.status).toBe(201);
     expect(second.body.order).toEqual(first.body.order);
-    expect((db.listOrders().body.orders as StoredOrder[]).length).toBe(ordersBefore + 1);
+    expect((db.listOrders().body.orders as StoredOrder[]).length).toBe(
+      ordersBefore + 1,
+    );
     expect(db.getCart().body.lines).toEqual([]);
 
     // Sold: eggs stay gone, even after the hold time passes.
@@ -131,7 +153,9 @@ describe("checkout & orders", () => {
     db.addLine("k-b", itemB, 1);
     clock.advance(menu.reservationMinutes * 60_000);
     db.addLine("k-a", itemA, 1);
-    const { order } = db.checkout("pay", "cash", null, null).body as { order: StoredOrder };
+    const { order } = db.checkout("pay", "cash", null, null).body as {
+      order: StoredOrder;
+    };
     expect(order.lines.map((l) => l.options)).toEqual([itemA]);
   });
 
@@ -155,7 +179,9 @@ describe("checkout & orders", () => {
     const orders = reloaded.db.listOrders().body.orders as StoredOrder[];
     expect(orders.map((o) => o.id)).toContain("ORD-1007");
 
-    const exported = JSON.parse(JSON.stringify(orders, null, 2)) as StoredOrder[];
+    const exported = JSON.parse(
+      JSON.stringify(orders, null, 2),
+    ) as StoredOrder[];
     const newOrder = exported.find((o) => o.id === "ORD-1007")!;
     expect(newOrder).toEqual({
       id: "ORD-1007",

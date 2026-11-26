@@ -8,9 +8,13 @@ type MenuState =
   | { status: "success"; menu: Menu; promotions: Promotions; error: null }
   | { status: "error"; menu: null; promotions: null; error: string };
 
-const LOADING: MenuState = { status: "loading", menu: null, promotions: null, error: null };
+const LOADING: MenuState = {
+  status: "loading",
+  menu: null,
+  promotions: null,
+  error: null,
+};
 
-/** Loads the menu and promotions from GET /api/menu, with a retry. */
 export function useMenu() {
   const [state, setState] = useState<MenuState>(LOADING);
   const [attempt, setAttempt] = useState(0);
@@ -19,11 +23,13 @@ export function useMenu() {
     let cancelled = false;
     getCatalog()
       .then(({ menu, promotions }) => {
-        if (!cancelled) setState({ status: "success", menu, promotions, error: null });
+        if (!cancelled)
+          setState({ status: "success", menu, promotions, error: null });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        const error = err instanceof Error ? err.message : "Failed to fetch menu";
+        const error =
+          err instanceof Error ? err.message : "Failed to fetch menu";
         setState({ status: "error", menu: null, promotions: null, error });
       });
     return () => {

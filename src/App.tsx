@@ -1,7 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import "./App.css";
 import Header from "./components/Header";
-import Break from "./components/break/Break";
+import BreakfastMenu from "./components/breakfastMenu/BreakfastMenu";
 import CartPage from "./pages/CartPage";
 import OrderConfirmedPage from "./pages/OrderConfirmedPage";
 import OrdersPage from "./pages/OrdersPage";
@@ -16,8 +16,7 @@ function App() {
           path="/"
           element={
             <>
-              <div className="mt-40"></div>
-              <Break />
+              <BreakfastMenu />
             </>
           }
         />

@@ -2,7 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, Lock, Minus, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
-import type { MenuGroup, MenuOption, RequiresRule, Selection, Violation } from "../../types/menu";
+import type {
+  MenuGroup,
+  MenuOption,
+  RequiresRule,
+  Selection,
+  Violation,
+} from "../../types/menu";
 import type { FreeCheapestDiscount } from "../../types/promotions";
 import Cart from "./Cart";
 import { isLineActive, useCart } from "../../features/cart/CartContext";
@@ -45,13 +51,12 @@ const StepButton = ({
   </button>
 );
 
-const Break = () => {
+const BreakfastMenu = () => {
   const { menu, promotions, error, retry } = useMenu();
   const [selection, setSelection] = useState<Selection>({});
   const [quantity, setQuantity] = useState(1);
   const [toast, setToast] = useState<string | null>(null);
 
-  // "Edit" from the cart opens /?edit=<lineId>: prefill that line's options and qty once.
   const [params] = useSearchParams();
   const { lines, stock } = useCart();
   const editing = lines.find((l) => l.id === params.get("edit")) ?? null;
@@ -63,10 +68,8 @@ const Break = () => {
     setQuantity(editing.qty);
   }
 
-  // Stock this build may use: shared with every cart line (plus the edited line's own hold).
   const available = availableForBuilder(stock, editing, editingActive);
 
-  // hide violations until the user starts picking something
   const hasSelection = Object.values(selection).some((q) => q > 0);
   const violations = hasSelection
     ? validate(selection, menu?.groups ?? [], menu?.rules ?? [])
@@ -88,10 +91,8 @@ const Break = () => {
     Object.keys(selection).filter((id) => selection[id] > 0),
   );
 
-  /** Units of one option in the current build. */
   const qtyOf = (id: string) => selection[id] ?? 0;
 
-  /** Set one option's quantity; 0 removes it from the build. */
   const setOptionQty = (id: string, q: number) =>
     setSelection((prev) => {
       const next = { ...prev };
@@ -100,7 +101,6 @@ const Break = () => {
       return next;
     });
 
-  /** Pick one option of a single-choice group, clearing the group's other options. */
   const pickSingle = (group: MenuGroup, id: string) =>
     setSelection((prev) => {
       const next = { ...prev };
@@ -109,12 +109,12 @@ const Break = () => {
       return next;
     });
 
-  /** How many more units of an option fit in the shared stock right now (Infinity = unlimited). */
   const remainingFor = (option: MenuOption, build: Selection = selection) =>
     menu ? remainingUnits(option, build, quantity, available, menu) : Infinity;
 
   // --- rule helpers ---
-  const optionName = (id: string) => (menu ? findOption(menu, id)?.name : undefined) ?? id;
+  const optionName = (id: string) =>
+    (menu ? findOption(menu, id)?.name : undefined) ?? id;
 
   const requiresRuleFor = (optionId: string) =>
     menu?.rules.find(
@@ -129,9 +129,10 @@ const Break = () => {
       : undefined;
   };
 
-  // drop toggled options (e.g. a sauce) whose requirement is no longer met
   const toggleIds = new Set(
-    menu?.groups.filter(isToggleGroup).flatMap((g) => g.options.map((o) => o.id)) ?? [],
+    menu?.groups
+      .filter(isToggleGroup)
+      .flatMap((g) => g.options.map((o) => o.id)) ?? [],
   );
   const orphaned = Object.keys(selection).filter(
     (id) => toggleIds.has(id) && selection[id] > 0 && unmetRequires(id),
@@ -166,7 +167,6 @@ const Break = () => {
 
   const ruleById = (id?: string) => menu?.rules.find((r) => r.id === id);
 
-  // rule violations carry a ruleId only — attach them to the trigger's group
   const violationGroupId = (v: Violation) => {
     if (v.groupId) return v.groupId;
     const rule = ruleById(v.ruleId);
@@ -175,10 +175,8 @@ const Break = () => {
     )?.id;
   };
 
-  // the engine's messages are already readable (option names, ranges)
   const violationText = (v: Violation) => v.message;
 
-  // --- shared section shell: header, body, error footer ---
   const renderSection = (
     group: MenuGroup,
     {
@@ -199,7 +197,6 @@ const Break = () => {
         aria-labelledby={`${group.id}-title`}
         aria-describedby={valid ? undefined : errorId}
         aria-invalid={!valid}
-        // no overflow-hidden here: it would clip the sauce lock tooltips
         className={`rounded-[14px] border bg-white transition-colors duration-150 ${
           valid ? "border-[#E5E5E5]" : "border-[#F1C4C4]"
         }`}
@@ -277,7 +274,7 @@ const Break = () => {
   const renderBread = (group: MenuGroup) => {
     const max = group.max ?? 1;
     const picked = group.options.find((o) => qtyOf(o.id) > 0);
-    // Alternatives are judged without the group's current pick (it would be swapped out).
+
     const withoutPick: Selection = { ...selection };
     for (const o of group.options) delete withoutPick[o.id];
 
@@ -348,7 +345,6 @@ const Break = () => {
     });
   };
 
-  // --- eggs / protein / extras: quantity steppers ---
   const renderQuantity = (group: MenuGroup) => {
     const override = menu?.rules.find(
       (r) =>
@@ -363,13 +359,15 @@ const Break = () => {
     const step = group.step ?? 1;
     const total = group.options.reduce((sum, o) => sum + qtyOf(o.id), 0);
 
-    // Free-cheapest deal on this group (from promotions), e.g. every 3rd extra free.
     const freeDeal = promotions?.itemDiscounts.find(
-      (d): d is FreeCheapestDiscount => d.type === "freeCheapest" && d.groupId === group.id,
+      (d): d is FreeCheapestDiscount =>
+        d.type === "freeCheapest" && d.groupId === group.id,
     );
-    const freeUnits = freeDeal && menu ? freeCheapestUnits(freeDeal, selection, menu) : {};
+    const freeUnits =
+      freeDeal && menu ? freeCheapestUnits(freeDeal, selection, menu) : {};
     const saved = Object.entries(freeUnits).reduce(
-      (sum, [id, count]) => sum + (menu ? (findOption(menu, id)?.price ?? 0) : 0) * count,
+      (sum, [id, count]) =>
+        sum + (menu ? (findOption(menu, id)?.price ?? 0) : 0) * count,
       0,
     );
 
@@ -482,14 +480,14 @@ const Break = () => {
     });
   };
 
-  // --- sauce: toggles with distinct-kind cap and requires-rule locks ---
   const renderSauce = (group: MenuGroup) => {
     const maxKinds = group.maxDistinct ?? 2;
     const perOption = group.maxPerOption ?? 1;
     const kinds = group.options.filter((o) => qtyOf(o.id) > 0).length;
     const full = kinds >= maxKinds;
 
-    const toggle = (id: string) => setOptionQty(id, qtyOf(id) > 0 ? 0 : perOption);
+    const toggle = (id: string) =>
+      setOptionQty(id, qtyOf(id) > 0 ? 0 : perOption);
 
     return renderSection(group, {
       badges: badge(`Up to ${maxKinds} kinds · ${perOption} each`),
@@ -535,8 +533,6 @@ const Break = () => {
                 <input
                   type="checkbox"
                   checked={checked}
-                  // capped: truly disabled. locked: stays focusable so
-                  // screen readers can announce the reason.
                   disabled={capped}
                   aria-disabled={disabled || undefined}
                   aria-describedby={locked ? reasonId : undefined}
@@ -585,7 +581,6 @@ const Break = () => {
     });
   };
 
-  // choose the control from the group's shape, never from its id
   const renderGroup = (group: MenuGroup) =>
     isSingleChoice(group)
       ? renderBread(group)
@@ -630,7 +625,6 @@ const Break = () => {
           )}
         </header>
 
-        {/* menu (left) + cart (right on desktop, bottom sheet on mobile) */}
         <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start xl:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0 space-y-6">
             {menu?.groups.map(renderGroup)}
@@ -669,4 +663,4 @@ const Break = () => {
   );
 };
 
-export default Break;
+export default BreakfastMenu;

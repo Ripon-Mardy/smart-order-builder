@@ -10,16 +10,6 @@ import type {
 import { percentOf, roundToWholeBdt } from "./money";
 import { parseHourMinute, zonedMinutes } from "./time";
 
-/**
- * Pricing engine. Pure, integer poisha only, shared by the mock server,
- * the UI and the tests (same import). Order of steps:
- *   1. unit subtotal = base + Σ option price × qty
- *   2. item discounts per unit, in promotions order (P2 then P1)
- *   3. line = unit price × qty; subtotal = Σ lines
- *   4. one cart discount: the largest wins, a tie goes to promotions.tieWinner
- *   5. VAT % of the discounted subtotal; payable rounded half-up to whole BDT
- */
-
 export interface CartLineInput {
   qty: number;
   options: Selection;
@@ -50,7 +40,7 @@ export interface PricedLine extends UnitPrice {
 export interface CouponStatus {
   code: string;
   applied: boolean;
-  /** Why it wasn't applied; null when applied. */
+
   reason: string | null;
 }
 
@@ -59,7 +49,7 @@ export interface CartTotals {
   cartDiscount: AppliedDiscount | null;
   discountedSubtotal: number;
   vat: number;
-  /** Rounded half-up to whole BDT, still in poisha. */
+
   payable: number;
 }
 
@@ -72,11 +62,9 @@ export interface CartPrice {
 
 /* ---------------- step 1: unit subtotal ---------------- */
 
-/** Units picked in one group, e.g. 4 eggs. */
 export const groupUnits = (group: MenuGroup, options: Selection): number =>
   group.options.reduce((sum, o) => sum + (options[o.id] ?? 0), 0);
 
-/** Base price plus every option's price × qty. */
 export const unitSubtotal = (options: Selection, menu: Menu): number =>
   menu.groups
     .flatMap((g) => g.options)
@@ -84,7 +72,6 @@ export const unitSubtotal = (options: Selection, menu: Menu): number =>
 
 /* ---------------- step 2: item discounts ---------------- */
 
-/** Free-cheapest (P2): which units are free — option id → free count. Cheapest units first. */
 export const freeCheapestUnits = (
   d: FreeCheapestDiscount,
   options: Selection,
@@ -98,20 +85,24 @@ export const freeCheapestUnits = (
   }
   const freeCount = Math.floor(units.length / d.every);
   const free: Record<string, number> = {};
-  for (const option of units.sort((a, b) => a.price - b.price).slice(0, freeCount)) {
+  for (const option of units
+    .sort((a, b) => a.price - b.price)
+    .slice(0, freeCount)) {
     free[option.id] = (free[option.id] ?? 0) + 1;
   }
   return free;
 };
 
-/** Free-cheapest (P2): every `every` units, the cheapest floor(n / every) units cost nothing. */
-const freeCheapestAmount = (d: FreeCheapestDiscount, options: Selection, menu: Menu): number =>
+const freeCheapestAmount = (
+  d: FreeCheapestDiscount,
+  options: Selection,
+  menu: Menu,
+): number =>
   Object.entries(freeCheapestUnits(d, options, menu)).reduce(
     (sum, [id, count]) => sum + (findOption(menu, id)?.price ?? 0) * count,
     0,
   );
 
-/** Percent-when (P1): percent off the running amount if every group has enough units. */
 const percentWhenAmount = (
   d: PercentWhenDiscount,
   options: Selection,
@@ -125,7 +116,6 @@ const percentWhenAmount = (
   return allMet ? percentOf(runningAmount, d.percent) : 0;
 };
 
-/** Amount one item discount takes off, given the amount left after earlier discounts. */
 const itemDiscountAmount = (
   d: ItemDiscount,
   options: Selection,
@@ -136,13 +126,19 @@ const itemDiscountAmount = (
     ? freeCheapestAmount(d, options, menu)
     : percentWhenAmount(d, options, menu, runningAmount);
 
-/** Price of one unit of an item: subtotal, the item discounts that applied, final unit price. */
-export const priceUnit = (options: Selection, menu: Menu, promos: Promotions): UnitPrice => {
+export const priceUnit = (
+  options: Selection,
+  menu: Menu,
+  promos: Promotions,
+): UnitPrice => {
   const subtotal = unitSubtotal(options, menu);
   const applied: AppliedDiscount[] = [];
   let running = subtotal;
   for (const discount of promos.itemDiscounts) {
-    const amount = Math.min(running, itemDiscountAmount(discount, options, menu, running));
+    const amount = Math.min(
+      running,
+      itemDiscountAmount(discount, options, menu, running),
+    );
     if (amount > 0) {
       applied.push({ id: discount.id, amount });
       running -= amount;
@@ -153,15 +149,16 @@ export const priceUnit = (options: Selection, menu: Menu, promos: Promotions): U
 
 /* ---------------- step 4: one cart discount ---------------- */
 
-/** Is the coupon's code the one the customer typed? */
 const matchesCode = (d: CouponDiscount, code: string | null): boolean =>
   code !== null && d.code.toUpperCase() === code.trim().toUpperCase();
 
-/** Valid strictly before the coupon's local cut-off time. */
-const couponInWindow = (d: CouponDiscount, serverTime: number, timeZone: string): boolean =>
+const couponInWindow = (
+  d: CouponDiscount,
+  serverTime: number,
+  timeZone: string,
+): boolean =>
   zonedMinutes(serverTime, timeZone) < parseHourMinute(d.validBefore);
 
-/** What one cart discount would give, or null if it doesn't qualify. */
 const cartDiscountAmount = (
   d: CartDiscount,
   subtotal: number,
@@ -172,11 +169,11 @@ const cartDiscountAmount = (
   if (d.type === "flatOverSubtotal") {
     return subtotal >= d.minSubtotal ? Math.min(d.amount, subtotal) : null;
   }
-  if (!matchesCode(d, couponCode) || !couponInWindow(d, serverTime, timeZone)) return null;
+  if (!matchesCode(d, couponCode) || !couponInWindow(d, serverTime, timeZone))
+    return null;
   return Math.min(percentOf(subtotal, d.percent), d.cap, subtotal);
 };
 
-/** Largest qualifying cart discount; on a tie the configured winner takes it. */
 const pickCartDiscount = (
   candidates: AppliedDiscount[],
   tieWinner: string,
@@ -184,13 +181,13 @@ const pickCartDiscount = (
   let best: AppliedDiscount | null = null;
   for (const c of candidates) {
     const beats = best === null || c.amount > best.amount;
-    const winsTie = best !== null && c.amount === best.amount && c.id === tieWinner;
+    const winsTie =
+      best !== null && c.amount === best.amount && c.id === tieWinner;
     if (beats || winsTie) best = c;
   }
   return best;
 };
 
-/** Records an entered coupon code and, if it wasn't used, why. */
 const couponStatus = (
   couponCode: string | null,
   promos: Promotions,
@@ -205,17 +202,24 @@ const couponStatus = (
   );
   if (!coupon) return { code, applied: false, reason: "Unknown coupon code" };
   if (!couponInWindow(coupon, serverTime, timeZone)) {
-    return { code, applied: false, reason: `Only valid before ${coupon.validBefore} (${timeZone})` };
+    return {
+      code,
+      applied: false,
+      reason: `Only valid before ${coupon.validBefore} (${timeZone})`,
+    };
   }
   if (chosen?.id !== coupon.id) {
-    return { code, applied: false, reason: `${chosen?.id ?? "Another discount"} gives a bigger discount` };
+    return {
+      code,
+      applied: false,
+      reason: `${chosen?.id ?? "Another discount"} gives a bigger discount`,
+    };
   }
   return { code, applied: true, reason: null };
 };
 
 /* ---------------- the whole cart ---------------- */
 
-/** Prices a cart at a server time. Same function on the mock server, in the UI and in tests. */
 export const priceCart = (
   cart: CartInput,
   menu: Menu,
@@ -224,13 +228,24 @@ export const priceCart = (
 ): CartPrice => {
   const lines: PricedLine[] = cart.lines.map((line) => {
     const unit = priceUnit(line.options, menu, promos);
-    return { qty: line.qty, options: line.options, ...unit, lineTotal: unit.unitPrice * line.qty };
+    return {
+      qty: line.qty,
+      options: line.options,
+      ...unit,
+      lineTotal: unit.unitPrice * line.qty,
+    };
   });
   const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
 
   const candidates: AppliedDiscount[] = [];
   for (const d of promos.cartDiscounts) {
-    const amount = cartDiscountAmount(d, subtotal, cart.couponCode, serverTime, menu.timeZone);
+    const amount = cartDiscountAmount(
+      d,
+      subtotal,
+      cart.couponCode,
+      serverTime,
+      menu.timeZone,
+    );
     if (amount !== null && amount > 0) candidates.push({ id: d.id, amount });
   }
   const cartDiscount = pickCartDiscount(candidates, promos.tieWinner);
@@ -240,16 +255,21 @@ export const priceCart = (
 
   return {
     lines,
-    coupon: couponStatus(cart.couponCode, promos, cartDiscount, serverTime, menu.timeZone),
+    coupon: couponStatus(
+      cart.couponCode,
+      promos,
+      cartDiscount,
+      serverTime,
+      menu.timeZone,
+    ),
     totals: { subtotal, cartDiscount, discountedSubtotal, vat, payable },
     payableBDT: payable / 100,
   };
 };
 
-/** Label for a discount id from the promotions config (e.g. "P1" → "Combo 10%"). */
 export const discountLabel = (id: string, promos: Promotions): string =>
-  [...promos.itemDiscounts, ...promos.cartDiscounts].find((d) => d.id === id)?.label ?? id;
+  [...promos.itemDiscounts, ...promos.cartDiscounts].find((d) => d.id === id)
+    ?.label ?? id;
 
-/** Option lookup used by UI and stats. */
 export const findOption = (menu: Menu, id: string): MenuOption | undefined =>
   menu.groups.flatMap((g) => g.options).find((o) => o.id === id);

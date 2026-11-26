@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-// jsdom gives the page an origin, which MSW's relative handler paths ("/api/...") resolve against.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setupServer } from "msw/node";
 import { createHandlers, type PriceChaos } from "./handlers";
@@ -23,13 +21,20 @@ afterAll(() => server.close());
 const addToCart = (key: string | null) =>
   fetch(`${BASE}/api/cart`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(key ? { "Idempotency-Key": key } : {}),
+    },
     body: JSON.stringify({ options: itemA, qty: 1 }),
   });
 
 describe("mock HTTP API", () => {
   it("TC-13 (HTTP) three concurrent Add to Cart requests with one key → one line", async () => {
-    const responses = await Promise.all([addToCart("k1"), addToCart("k1"), addToCart("k1")]);
+    const responses = await Promise.all([
+      addToCart("k1"),
+      addToCart("k1"),
+      addToCart("k1"),
+    ]);
     const bodies = await Promise.all(responses.map((r) => r.json()));
     expect(new Set(bodies.map((b) => b.line.id)).size).toBe(1);
     const cart = await (await fetch(`${BASE}/api/cart`)).json();
@@ -49,7 +54,10 @@ describe("mock HTTP API", () => {
     const request = () =>
       fetch(`${BASE}/api/price`, {
         method: "POST",
-        body: JSON.stringify({ lines: [{ qty: 1, options: itemA }], couponCode: null }),
+        body: JSON.stringify({
+          lines: [{ qty: 1, options: itemA }],
+          couponCode: null,
+        }),
       });
     failPrice = true;
     expect((await request()).status).toBe(503);

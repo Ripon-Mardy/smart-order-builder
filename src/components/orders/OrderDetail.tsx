@@ -25,7 +25,6 @@ export const NewBadge = () => (
 const TOKEN =
   /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
-/** Tiny JSON highlighter: keys/strings cream, numbers amber, punctuation dimmed. */
 const highlight = (json: string) => {
   const out: ReactNode[] = [];
   const punct = (from: number, to?: number) => (
@@ -37,10 +36,18 @@ const highlight = (json: string) => {
   for (const m of json.matchAll(TOKEN)) {
     if (m.index > last) out.push(punct(last, m.index));
     if (m[1]) {
-      out.push(<span key={`s${m.index}`} className="text-[#F3E9DC]">{m[1]}</span>);
+      out.push(
+        <span key={`s${m.index}`} className="text-[#F3E9DC]">
+          {m[1]}
+        </span>,
+      );
       if (m[2]) out.push(punct(m.index + m[1].length, m.index + m[0].length));
     } else {
-      out.push(<span key={`n${m.index}`} className="text-[#E8B77A]">{m[0]}</span>);
+      out.push(
+        <span key={`n${m.index}`} className="text-[#E8B77A]">
+          {m[0]}
+        </span>,
+      );
     }
     last = m.index + m[0].length;
   }
@@ -48,7 +55,6 @@ const highlight = (json: string) => {
   return out;
 };
 
-/** Dark, highlighted JSON block (Orders detail, assistant "Show data"). */
 export const JsonCode = ({
   json,
   label,
@@ -106,28 +112,38 @@ export const OrderDetail = ({
 }) => {
   if (!order)
     return (
-      <p aria-live="polite" className="m-0 px-4 py-10 text-center text-[13px] leading-normal text-[#6B6B6B]">
+      <p
+        aria-live="polite"
+        className="m-0 px-4 py-10 text-center text-[13px] leading-normal text-[#6B6B6B]"
+      >
         Select an order to see its breakdown and stored JSON
       </p>
     );
 
   const t = order.totals;
   const n = itemCount(order);
-  const explanation = promotions ? explainOrder(order, promotions, timeZone) : null;
+  const explanation = promotions
+    ? explainOrder(order, promotions, timeZone)
+    : null;
   const place = timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
 
   return (
     <div>
       <div aria-live="polite" aria-atomic="true">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="m-0 text-[16px] font-bold text-[#1F1F1F]">{order.id}</h2>
+          <h2 className="m-0 text-[16px] font-bold text-[#1F1F1F]">
+            {order.id}
+          </h2>
           {order.source === "checkout" && <NewBadge />}
         </div>
         <p className="m-0 mt-1 text-[12px] text-[#6B6B6B] tabular-nums">
-          {dateTimeIn(order.createdAt, timeZone)} {place} · {METHOD_LABEL[order.paymentMethod]} · {n} item
+          {dateTimeIn(order.createdAt, timeZone)} {place} ·{" "}
+          {METHOD_LABEL[order.paymentMethod]} · {n} item
           {n === 1 ? "" : "s"}
         </p>
-        <p className="sr-only">Payable {bdtWhole(t.payable)} {order.currency}</p>
+        <p className="sr-only">
+          Payable {bdtWhole(t.payable)} {order.currency}
+        </p>
       </div>
 
       {explanation && (
@@ -138,9 +154,15 @@ export const OrderDetail = ({
 
       <dl className="m-0 mt-3.5 flex flex-col gap-2 text-[13px]">
         <Row label="Subtotal">{bdt(t.subtotal)}</Row>
-        <Row label={t.cartDiscount ? `Discount (${t.cartDiscount.id})` : "Discount"}>
+        <Row
+          label={
+            t.cartDiscount ? `Discount (${t.cartDiscount.id})` : "Discount"
+          }
+        >
           {t.cartDiscount ? (
-            <span className="text-[#1E7B3C]">−{bdt(t.cartDiscount.amount)}</span>
+            <span className="text-[#1E7B3C]">
+              −{bdt(t.cartDiscount.amount)}
+            </span>
           ) : (
             <span className="text-[#A3A19C]">—</span>
           )}
@@ -149,7 +171,10 @@ export const OrderDetail = ({
         <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-[#EEECE8] pt-3">
           <dt className="text-[13px] font-semibold text-[#1F1F1F]">Payable</dt>
           <dd className="m-0 text-[18px] font-bold text-[#1F1F1F] tabular-nums">
-            {bdtWhole(t.payable)} <span className="text-[12px] font-medium text-[#6B6B6B]">{order.currency}</span>
+            {bdtWhole(t.payable)}{" "}
+            <span className="text-[12px] font-medium text-[#6B6B6B]">
+              {order.currency}
+            </span>
           </dd>
         </div>
       </dl>

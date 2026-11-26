@@ -1,75 +1,58 @@
-# React + TypeScript + Vite
+# Build Your Breakfast
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A small breakfast ordering app. You pick your items, build a cart, see the price update live, and place an order. There's also a sales assistant page that talks to Gemini.
 
-Currently, two official plugins are available:
+There's no real backend. All the API calls are faked in the browser with MSW, so you can run it without setting up a server.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Tech used
 
-## React Compiler
+- React 19 + TypeScript
+- Vite
+- Tailwind CSS
+- React Router
+- MSW (mock API)
+- Gemini API (for the assistant)
+- Vitest + Testing Library (tests)
+- lucide-react (icons)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Install
 
-## Expanding the ESLint configuration
+You need Node.js (v20 or newer) and npm.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+git clone <repo-url>
+cd build-your-breakfast
+npm install
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Then copy the env file:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+```bash
+cp .env.example .env
+```
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+If you want the assistant page to work, put your Gemini key in `.env`:
 
 ```
+VITE_GEMINI_API_KEY=your-key-here
+```
+
+The rest of the app works fine without it.
+
+## Run
+
+```bash
+npm run dev
+```
+
+Open http://localhost:5173 in your browser.
+
+## Other commands
+
+```bash
+npm run build      # production build
+npm run preview    # preview the build
+npm test           # run tests
+npm run lint       # check code
+```
+# smart-order-builder

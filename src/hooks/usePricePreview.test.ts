@@ -1,20 +1,33 @@
-// @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePricePreview, type PriceFetcher } from "./usePricePreview";
-import { priceCart, type CartInput, type CartPrice } from "../features/engine/pricing";
+import {
+  priceCart,
+  type CartInput,
+  type CartPrice,
+} from "../features/engine/pricing";
 import { menu } from "../mocks/data/menu";
 import { promotions } from "../mocks/data/promotions";
 import { itemA, itemB } from "../mocks/data/acceptanceItems";
 
-const cartOf = (options: Record<string, number>): CartInput => ({ lines: [{ qty: 1, options }], couponCode: null });
-const priceOf = (cart: CartInput) => priceCart(cart, menu, promotions, Date.parse("2026-11-26T12:00:00+06:00"));
+const cartOf = (options: Record<string, number>): CartInput => ({
+  lines: [{ qty: 1, options }],
+  couponCode: null,
+});
+const priceOf = (cart: CartInput) =>
+  priceCart(cart, menu, promotions, Date.parse("2026-11-26T12:00:00+06:00"));
 
-/** A fetcher whose responses the test resolves by hand, in any order. */
 const controllableFetcher = () => {
-  const calls: { cart: CartInput; signal: AbortSignal; resolve: (p: CartPrice) => void; reject: (e: Error) => void }[] = [];
+  const calls: {
+    cart: CartInput;
+    signal: AbortSignal;
+    resolve: (p: CartPrice) => void;
+    reject: (e: Error) => void;
+  }[] = [];
   const fetcher: PriceFetcher = (cart, signal) =>
-    new Promise<CartPrice>((resolve, reject) => calls.push({ cart, signal, resolve, reject }));
+    new Promise<CartPrice>((resolve, reject) =>
+      calls.push({ cart, signal, resolve, reject }),
+    );
   return { fetcher, calls };
 };
 
@@ -24,9 +37,12 @@ afterEach(() => vi.useRealTimers());
 describe("usePricePreview", () => {
   it("debounces: rapid changes send one request, 300 ms after the last change", () => {
     const { fetcher, calls } = controllableFetcher();
-    const { rerender } = renderHook(({ cart }) => usePricePreview(cart, { fetcher }), {
-      initialProps: { cart: cartOf(itemA) },
-    });
+    const { rerender } = renderHook(
+      ({ cart }) => usePricePreview(cart, { fetcher }),
+      {
+        initialProps: { cart: cartOf(itemA) },
+      },
+    );
     act(() => void vi.advanceTimersByTime(200));
     rerender({ cart: cartOf(itemB) });
     act(() => void vi.advanceTimersByTime(299));
@@ -38,9 +54,12 @@ describe("usePricePreview", () => {
 
   it("TC-12 responses resolve out of order → only the latest config's price is shown", async () => {
     const { fetcher, calls } = controllableFetcher();
-    const { result, rerender } = renderHook(({ cart }) => usePricePreview(cart, { fetcher }), {
-      initialProps: { cart: cartOf(itemA) },
-    });
+    const { result, rerender } = renderHook(
+      ({ cart }) => usePricePreview(cart, { fetcher }),
+      {
+        initialProps: { cart: cartOf(itemA) },
+      },
+    );
     act(() => void vi.advanceTimersByTime(300)); // request 1 (A) in flight
     rerender({ cart: cartOf(itemB) });
     act(() => void vi.advanceTimersByTime(300)); // request 2 (B) in flight
@@ -57,9 +76,12 @@ describe("usePricePreview", () => {
 
   it("on failure keeps the last price, shows error, and Retry asks again", async () => {
     const { fetcher, calls } = controllableFetcher();
-    const { result, rerender } = renderHook(({ cart }) => usePricePreview(cart, { fetcher }), {
-      initialProps: { cart: cartOf(itemA) },
-    });
+    const { result, rerender } = renderHook(
+      ({ cart }) => usePricePreview(cart, { fetcher }),
+      {
+        initialProps: { cart: cartOf(itemA) },
+      },
+    );
     act(() => void vi.advanceTimersByTime(300));
     await act(async () => calls[0].resolve(priceOf(cartOf(itemA))));
 
