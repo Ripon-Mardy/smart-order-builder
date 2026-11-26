@@ -1,47 +1,41 @@
 import { useEffect, useState } from "react";
 
 /**
- * Server-time source for holds, coupon windows and countdowns.
- * We fetch the server's clock once, keep the offset, and derive "now" from
- * it so a wrong client clock can't extend a hold or a coupon window.
+ * Client view of the server clock. Every API response carries `serverTime`;
+ * we keep offset = serverTime − Date.now() and use Date.now() + offset for
+ * every countdown and expiry check, so a wrong browser clock can't extend a
+ * hold or a coupon window.
  */
+
 let offsetMs = 0;
-let synced: Promise<void> | null = null;
 
-export const serverNow = () => Date.now() + offsetMs;
-
-export const syncServerClock = () => {
-  synced ??= (async () => {
-    try {
-      const sentAt = Date.now();
-      const res = await fetch("/api/time");
-      if (!res.ok) return;
-      const { now } = (await res.json()) as { now: number };
-      // Assume the server stamped the time halfway through the round trip.
-      const receivedAt = Date.now();
-      offsetMs = now - (sentAt + receivedAt) / 2;
-    } catch {
-      /* keep offset 0 — server re-checks everything at payment anyway */
-    }
-  })();
-  return synced;
+/** Record the server's time from a response (called by the API layer). */
+export const setServerTime = (serverTime: number, clientNow: number = Date.now()) => {
+  offsetMs = serverTime - clientNow;
 };
 
-/** Server "now", re-rendering every `intervalMs`. */
+/** Current offset; exposed for tests and debugging. */
+export const serverOffsetMs = () => offsetMs;
+
+/** Our best estimate of the server's "now". */
+export const serverNow = (clientNow: number = Date.now()) => clientNow + offsetMs;
+
+/** Milliseconds left until a server-time deadline (never negative). */
+export const msUntil = (serverDeadline: number, clientNow: number = Date.now()) =>
+  Math.max(0, serverDeadline - serverNow(clientNow));
+
+/** "04:29" — countdown label for a number of milliseconds. */
+export const countdownLabel = (ms: number) => {
+  const seconds = Math.ceil(ms / 1000);
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+/** Server "now", re-rendering every `intervalMs` so countdowns tick. */
 export const useServerNow = (intervalMs = 1000) => {
-  const [now, setNow] = useState(serverNow);
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
-    let alive = true;
-    syncServerClock().then(() => alive && setNow(serverNow()));
-    const t = setInterval(() => setNow(serverNow()), intervalMs);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
+    const timer = setInterval(() => setNow(serverNow()), intervalMs);
+    return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
 };
-
-/** Minutes since midnight in Dhaka (UTC+6, no DST). */
-export const dhakaMinutes = (epochMs: number) =>
-  Math.floor((epochMs / 60_000 + 6 * 60) % (24 * 60));

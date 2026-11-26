@@ -1,11 +1,12 @@
 import type { Menu } from "../types/menu";
+import type { Promotions } from "../types/promotions";
+import { apiRequest } from "./http";
 
-export async function getMenu(): Promise<Menu> {
-  const response = await fetch("/api/menu");
-
-  if (!response.ok) {
-    throw new Error("Failed to fetch menu");
-  }
-
-  return response.json() as Promise<Menu>;
+/** Menu and promotions: everything the engines need comes from the API. */
+export interface Catalog {
+  menu: Menu;
+  promotions: Promotions;
 }
+
+/** GET /api/menu */
+export const getCatalog = () => apiRequest<Catalog>("/api/menu");

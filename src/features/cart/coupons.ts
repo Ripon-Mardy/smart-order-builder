@@ -1,4 +1,7 @@
-import { dhakaMinutes } from "./serverClock";
+import { zonedMinutes } from "../engine/time";
+
+// LEGACY: removed when checkout and orders move to priceCart.
+const dhakaMinutes = (epochMs: number) => zonedMinutes(epochMs, "Asia/Dhaka");
 
 export type PaymentMethod = "card" | "bkash" | "cash";
 

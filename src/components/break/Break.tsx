@@ -9,7 +9,7 @@ import type {
   Selection,
   Violation,
 } from "../../types/menu";
-import { getMenu } from "../../service/menu.service";
+import { getCatalog } from "../../service/menu.service";
 import Cart from "./Cart";
 import { useCart, type CartItemOption } from "../../features/cart/CartContext";
 import { validate } from "../../features/engine/validate";
@@ -101,8 +101,8 @@ const Break = () => {
 
   // fetch menu
   useEffect(() => {
-    getMenu()
-      .then(setMenu)
+    getCatalog()
+      .then((catalog) => setMenu(catalog.menu))
       .catch((e) =>
         setError(e instanceof Error ? e.message : "Something went wrong"),
       );

@@ -1,45 +1,39 @@
 import { useCallback, useEffect, useState } from "react";
-import { getMenu } from "../service/menu.service";
+import { getCatalog } from "../service/menu.service";
 import type { Menu } from "../types/menu";
+import type { Promotions } from "../types/promotions";
 
 type MenuState =
-  | { status: "loading"; menu: null; error: null }
-  | { status: "success"; menu: Menu; error: null }
-  | { status: "error"; menu: null; error: string };
+  | { status: "loading"; menu: null; promotions: null; error: null }
+  | { status: "success"; menu: Menu; promotions: Promotions; error: null }
+  | { status: "error"; menu: null; promotions: null; error: string };
 
-/** Loads the menu from `/api/menu` via the menu service. */
+const LOADING: MenuState = { status: "loading", menu: null, promotions: null, error: null };
+
+/** Loads the menu and promotions from GET /api/menu, with a retry. */
 export function useMenu() {
-  const [state, setState] = useState<MenuState>({
-    status: "loading",
-    menu: null,
-    error: null,
-  });
+  const [state, setState] = useState<MenuState>(LOADING);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-
-    getMenu()
-      .then((menu) => {
-        if (!cancelled) setState({ status: "success", menu, error: null });
+    getCatalog()
+      .then(({ menu, promotions }) => {
+        if (!cancelled) setState({ status: "success", menu, promotions, error: null });
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setState({
-            status: "error",
-            menu: null,
-            error: err instanceof Error ? err.message : "Failed to fetch menu",
-          });
-        }
+        if (cancelled) return;
+        const error = err instanceof Error ? err.message : "Failed to fetch menu";
+        setState({ status: "error", menu: null, promotions: null, error });
       });
-
     return () => {
       cancelled = true;
     };
   }, [attempt]);
 
+  /** Load again after a failure. */
   const retry = useCallback(() => {
-    setState({ status: "loading", menu: null, error: null });
+    setState(LOADING);
     setAttempt((n) => n + 1);
   }, []);
 

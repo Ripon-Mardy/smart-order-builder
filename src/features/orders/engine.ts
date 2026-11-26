@@ -1,7 +1,10 @@
 import type { Menu, Selection } from "../../types/menu";
 import { price } from "../engine/pricing";
 import { findCoupon, type PaymentMethod } from "../cart/coupons";
-import { dhakaMinutes } from "../cart/serverClock";
+import { zonedMinutes } from "../engine/time";
+
+// LEGACY: removed when checkout and orders move to priceCart.
+const dhakaMinutes = (epochMs: number) => zonedMinutes(epochMs, "Asia/Dhaka");
 
 /**
  * Order pricing, shared by checkout, the mock server and the Orders page.

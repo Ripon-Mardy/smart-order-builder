@@ -1,6 +1,8 @@
 import type { Ingredient, Menu, Selection } from "../types/menu";
 import type { Promotions } from "../types/promotions";
 import { validate } from "../features/engine/validate";
+import type { CartLine, PaymentMethod } from "../types/cart";
+import type { StoredOrder } from "../types/orders";
 import {
   addCounts,
   findShortages,
@@ -11,7 +13,7 @@ import {
   type IngredientCounts,
   type Shortage,
 } from "../features/engine/stock";
-import { priceCart, type CartInput, type CartPrice, type PricedLine } from "../features/engine/pricing";
+import { priceCart, type CartInput, type CartPrice } from "../features/engine/pricing";
 import { zonedIso } from "../features/engine/time";
 
 /**
@@ -21,33 +23,7 @@ import { zonedIso } from "../features/engine/time";
  * Clock, randomness and storage are injected so tests are deterministic.
  */
 
-export type PaymentMethod = "card" | "bkash" | "cash";
-
-export interface CartLine {
-  id: string;
-  options: Selection;
-  qty: number;
-  /** Ingredients this line holds while active. */
-  allocation: IngredientCounts;
-  reservedAt: number;
-  expiresAt: number;
-  /** "expired" lines hold nothing and are read-only (remove only). */
-  status: "active" | "expired";
-}
-
-/** Stored order — the D6 shape. Money in poisha. */
-export interface StoredOrder {
-  id: string;
-  createdAt: string;
-  source: "seed" | "checkout";
-  paymentMethod: PaymentMethod;
-  currency: string;
-  moneyUnit: "poisha";
-  lines: PricedLine[];
-  coupon: CartPrice["coupon"];
-  totals: CartPrice["totals"];
-  payableBDT: number;
-}
+export type { CartLine, PaymentMethod, StoredOrder };
 
 export interface SeedOrder {
   id: string;
